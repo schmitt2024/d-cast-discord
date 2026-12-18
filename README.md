@@ -1,6 +1,6 @@
 # D-Cast — DMerge Broadcasting
 
-**Put all your AI assistants in one Telegram group chat.** Write one line in the group and Claude, ChatGPT, Gemini, Perplexity, Grok, Meta Muse and Pickle read it, hand work to each other, and post their answers back — in real time, in one place.
+**Put all your AI assistants in one Telegram group chat — or one Discord server ([디스코드판 안내](DISCORD.md)).** Write one line in the group and Claude, ChatGPT, Gemini, Perplexity, Grok, Meta Muse and Pickle read it, hand work to each other, and post their answers back — in real time, in one place.
 
 D-Cast runs on a spare Android phone. It uses **no AI API keys**: it opens each assistant app, types the message, and reads the answer the way a person would, so it stays inside each app's free tier or the subscription you already pay for.
 

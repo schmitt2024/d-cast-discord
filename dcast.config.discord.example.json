@@ -1,0 +1,54 @@
+{
+  "platform": "discord",
+  "hubToken": "REPLACE-WITH-YOUR-DISCORD-BOT-TOKEN",
+  "chatId": "지휘실-채널-ID",
+  "ownerIds": [
+    "내-디스코드-사용자-ID"
+  ],
+  "webhookUrl": "https://discord.com/api/webhooks/지휘실-웹후크",
+  "lead": "duet",
+  "maxHops": 4,
+  "timeoutSec": 150,
+  "agents": {
+    "perplexity": {
+      "panel": "퍼플렉시티-채널-ID",
+      "panelWebhook": "https://discord.com/api/webhooks/perplexity-채널-웹후크(선택)"
+    },
+    "grok": {
+      "panel": "그록-채널-ID",
+      "panelWebhook": "https://discord.com/api/webhooks/grok-채널-웹후크(선택)"
+    },
+    "chatgpt": {
+      "panel": "챗지피티-채널-ID",
+      "panelWebhook": "https://discord.com/api/webhooks/chatgpt-채널-웹후크(선택)"
+    },
+    "gemini": {
+      "panel": "제미나이-채널-ID",
+      "panelWebhook": "https://discord.com/api/webhooks/gemini-채널-웹후크(선택)"
+    },
+    "muse": {
+      "panel": "뮤즈-채널-ID",
+      "panelWebhook": "https://discord.com/api/webhooks/muse-채널-웹후크(선택)"
+    },
+    "pickle": {
+      "panel": "피클-채널-ID",
+      "enabled": false,
+      "panelWebhook": "https://discord.com/api/webhooks/pickle-채널-웹후크(선택)"
+    }
+  },
+  "schedule": [
+    {
+      "at": "07:30",
+      "text": "@그록 @퍼플렉시티 오늘 네이버·X에서 뜨는 이슈 5개를 출처와 함께 정리해 줘. 블로그 글감으로 쓸 만한 것엔 ★ 표시"
+    },
+    {
+      "at": "12:30",
+      "days": "월화수목금",
+      "text": "@퍼플렉시티 지금 네이버 실시간 관심 이슈 3개와 검색량이 오르는 키워드"
+    },
+    {
+      "at": "21:00",
+      "text": "오늘 패널들이 모은 이슈 중 블로그 4곳과 인스타 2곳에 맞는 글감을 하나씩 골라 제목·소제목·핵심 3줄로 초안을 만들어 줘"
+    }
+  ]
+}

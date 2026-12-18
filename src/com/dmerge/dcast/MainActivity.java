@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
     hero.setLetterSpacing(-.045f);
     hero.setLineSpacing(0, 1.08f);
     pStatus.addView(hero, lp(0));
-    pStatus.addView(text("텔레그램 단톡방의 말을 Duet·ChatGPT·Gemini·Perplexity·Grok·Muse·Pickle에게 전하고, 답을 다시 방에 올립니다.", 15, regular, SOFT), lp(dp(14)));
+    pStatus.addView(text("텔레그램 단톡방이나 디스코드 채널의 말을 Duet·ChatGPT·Gemini·Perplexity·Grok·Muse·Pickle에게 전하고, 답을 다시 방에 올립니다.", 15, regular, SOFT), lp(dp(14)));
     pStatus.addView(section("상태"), lp(dp(36)));
     status = new LinearLayout(this);
     status.setOrientation(LinearLayout.VERTICAL);
@@ -207,9 +207,9 @@ public class MainActivity extends Activity {
       String tg = s.cfg.hubToken().isEmpty() ? "봇 토큰 없음"
           : System.currentTimeMillis() - s.tgOkAt < 70_000 ? "연결됨 · 메시지 받는 중" // 받기는 50초씩 기다리므로 70초 안에 성공했으면 연결됨
           : s.tgFail ? "끊김 · 다시 연결 중" : "연결 중…";
-      String room = s.cfg.hubToken().isEmpty() ? "—" : s.cfg.chatId() == 0 ? "미연결 · /bind 필요" : "연결됨";
+      String room = s.cfg.hubToken().isEmpty() ? "—" : s.cfg.chatId() == 0 ? (s.cfg.discord() ? "미연결 · 설정에 채널 ID(chatId) 필요" : "미연결 · /bind 필요") : "연결됨";
       String work = s.queued.get() + "건" + (s.driving.isEmpty() ? "" : " · 지금 " + s.driving);
-      row(status, 0, "텔레그램", tg, null);
+      row(status, 0, s.cfg.platformName(), tg, null);
       row(status, 1, "단톡방", room, null);
       row(status, 2, "화면 조작", a11y ? "연결됨" : "꺼짐 · 접근성 권한 필요", null);
       row(status, 3, "대기 작업", work, null);
@@ -324,7 +324,7 @@ public class MainActivity extends Activity {
     final java.util.List<String[]> apps = new java.util.ArrayList<>();
     for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
       String p = ri.activityInfo.packageName;
-      if (used.contains(p) || p.equals(getPackageName()) || p.startsWith("com.samsung.") || p.startsWith("com.sec.") || p.equals("org.telegram.messenger")) continue;
+      if (used.contains(p) || p.equals(getPackageName()) || p.startsWith("com.samsung.") || p.startsWith("com.sec.") || p.equals("org.telegram.messenger") || p.equals("com.discord")) continue;
       apps.add(new String[]{ri.loadLabel(pm).toString(), p});
     }
     java.util.Collections.sort(apps, (x, y) -> x[0].compareTo(y[0]));

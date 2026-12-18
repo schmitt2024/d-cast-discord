@@ -98,6 +98,7 @@ public class RelayService extends Service {
         .build();
     startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
     timer.scheduleWithFixedDelay(this::checkPending, 120, 120, TimeUnit.SECONDS);
+    timer.scheduleWithFixedDelay(this::runSchedule, 30, 30, TimeUnit.SECONDS);
     resumeJobs();
     restartPoller();
     Log.i(TAG, "service up");
@@ -121,8 +122,9 @@ public class RelayService extends Service {
 
   synchronized void restartPoller() {
     if (poller != null) poller.interrupt();
-    if (cfg.hubToken().isEmpty()) { Log.i(TAG, "hubToken 없음: 텔레그램 대기 안 함"); return; }
-    poller = new Thread(this::pollLoop, "tg-poll");
+    if (cfg.hubToken().isEmpty()) { Log.i(TAG, "hubToken 없음: " + cfg.platformName() + " 대기 안 함"); return; }
+    if (cfg.discord() && cfg.chatId() == 0) { Log.i(TAG, "디스코드 chatId(채널 ID) 없음: 대기 안 함"); return; }
+    poller = cfg.discord() ? new Thread(this::discordLoop, "dc-poll") : new Thread(this::pollLoop, "tg-poll");
     poller.start();
   }
 
@@ -152,26 +154,78 @@ public class RelayService extends Service {
     }
   }
 
+  // ---------- 디스코드 받기: 정한 채널 하나를 1.5초마다 확인 ----------
+
+  private void discordLoop() {
+    JSONObject last = cfg.json.optJSONObject("dcLast");
+    if (last == null) last = new JSONObject();
+    while (!Thread.currentThread().isInterrupted()) {
+      try {
+        for (long channel : cfg.channels()) {
+          String key = String.valueOf(channel);
+          long after = last.optLong(key, 0);
+          if (after == 0) { // 처음 보는 채널: 지난 대화는 건너뛰고 지금부터
+            after = Discord.latestId(cfg.hubToken(), channel);
+            last.put(key, after); cfg.put("dcLast", last);
+          }
+          long[] max = {after};
+          java.util.List<Discord.Msg> ms = Discord.after(cfg.hubToken(), channel, after, max);
+          for (Discord.Msg m : ms) {
+            try { onMessage(m.text, m.channelId, m.authorId, false, true); } catch (Exception e) { Log.w(TAG, "msg: " + e); }
+            last.put(key, m.id); cfg.put("dcLast", last);
+          }
+          if (max[0] > after) { last.put(key, max[0]); cfg.put("dcLast", last); }
+        }
+        tgOkAt = System.currentTimeMillis(); tgFail = false;
+        SystemClock.sleep(1500);
+      } catch (Exception e) {
+        Log.w(TAG, "discord poll: " + e.getMessage());
+        tgFail = true;
+        SystemClock.sleep(5000);
+      }
+    }
+  }
+
   void onTelegram(JSONObject m) throws Exception {
     String text = m.optString("text", "").trim();
     JSONObject chat = m.getJSONObject("chat"), from = m.optJSONObject("from");
     long chatId = chat.getLong("id"), uid = from == null ? 0 : from.getLong("id");
     boolean isPrivate = "private".equals(chat.optString("type"));
+    onMessage(text, chatId, uid, isPrivate, false);
+  }
+
+  /**
+   * 텔레그램·디스코드 공통 처리. 디스코드는 설정한 채널 하나만 읽으므로
+   * /claim은 그 채널에서 받는다(ownerIds를 설정 파일에 직접 넣는 쪽이 더 안전).
+   * 디스코드에서 /로 시작하는 글은 앱이 명령 고르기 창을 띄우므로 !도 명령으로 받는다.
+   */
+  void onMessage(String text, long chatId, long uid, boolean isPrivate, boolean discord) throws Exception {
+    if (discord && text.startsWith("!")) text = "/" + text.substring(1);
+    if (discord) isPrivate = false;
     if (text.isEmpty()) return;
 
-    if (!cfg.hasOwner() && isPrivate && text.startsWith("/claim")) {
+    if (!cfg.hasOwner() && (isPrivate || discord) && text.startsWith("/claim")) {
       cfg.put("ownerIds", new JSONArray().put(uid));
-      Telegram.send(cfg.hubToken(), chatId, "주인으로 등록했어요(ID " + uid + "). 단톡방에서 /bind 를 보내 주세요.");
+      say(chatId, "주인으로 등록했어요(ID " + uid + "). 단톡방에서 /bind 를 보내 주세요.");
       return;
     }
     if (!cfg.isOwner(uid)) { Log.i(TAG, "무시(주인 아님): " + uid); return; }
+    if (discord && text.startsWith("/bind")) { say(chatId, "디스코드는 설정 파일의 chatId(지휘실)와 agents.<이름>.panel(패널 채널)로 채널을 정해요."); return; }
     if (text.startsWith("/bind")) {
       cfg.put("chatId", chatId);
-      Telegram.send(cfg.hubToken(), chatId, "이 방을 AI 비서 단톡방으로 연결했어요.");
+      say(chatId, "이 방을 AI 비서 단톡방으로 연결했어요.");
       return;
     }
-    if (chatId != cfg.chatId() && !isPrivate) return;
+    String panelOf = discord ? cfg.panelOwner(chatId) : null;
+    if (chatId != cfg.chatId() && !isPrivate && panelOf == null) return;
     if (text.startsWith("/")) { command(text, chatId); return; }
+    if (panelOf != null && chatId != cfg.chatId()) { // 패널 채널에 쓴 글은 그 패널에게만
+      Router.Agent a = router().find(panelOf);
+      if (a == null || !a.enabled) { say(chatId, (a == null ? panelOf : a.name) + "은(는) 꺼져 있어요. !on " + panelOf + " 로 켜 주세요."); return; }
+      remember("사용자", text);
+      ask(new Task(a, "사용자", text, 0, text), 0);
+      return;
+    }
     userSays(text);
   }
 
@@ -183,23 +237,23 @@ public class RelayService extends Service {
     if ((cmd.equals("/on") || cmd.equals("/off")) && p.length > 1) {
       Router.Agent a = router().find(p[1].replace("@", ""));
       if (a != null) { cfg.setAgent(a.id, "enabled", cmd.equals("/on")); }
-      Telegram.send(cfg.hubToken(), chatId, a == null ? "그런 비서가 없어요." : a.name + (cmd.equals("/on") ? " 켬" : " 끔"));
+      say(chatId, a == null ? "그런 비서가 없어요." : a.name + (cmd.equals("/on") ? " 켬" : " 끔"));
       return;
     }
     if (cmd.equals("/lead") && p.length > 1) {
       Router.Agent a = router().find(p[1].replace("@", ""));
       if (a != null) cfg.put("lead", a.id);
-      Telegram.send(cfg.hubToken(), chatId, a == null ? "그런 비서가 없어요." : "기본 담당: " + a.name);
+      say(chatId, a == null ? "그런 비서가 없어요." : "기본 담당: " + a.name);
       return;
     }
     if (cmd.equals("/stats")) {
-      if (p.length > 1 && p[1].equals("reset")) { stats.reset(); Telegram.send(cfg.hubToken(), chatId, "사용량 기록을 비웠어요."); }
-      else Telegram.send(cfg.hubToken(), chatId, stats.report(cfg.agents()));
+      if (p.length > 1 && p[1].equals("reset")) { stats.reset(); say(chatId, "사용량 기록을 비웠어요."); }
+      else say(chatId, stats.report(cfg.agents()));
       return;
     }
     if (cmd.equals("/check")) { checkAll(true); return; }
     if (cmd.equals("/full")) { sendFull(p.length > 1 ? p[1].replace("@", "") : "", chatId); return; }
-    Telegram.send(cfg.hubToken(), chatId, status());
+    say(chatId, status());
   }
 
   // ---------- 연결 점검: 글은 보내지 않고 앱이 열리는지·로그인됐는지·입력창이 있는지만 본다 ----------
@@ -269,8 +323,8 @@ public class RelayService extends Service {
     Router.Agent a = who.isEmpty() ? router().find(lastFullWho) : router().find(who);
     String full;
     synchronized (lastFull) { full = a == null ? null : lastFull.get(a.id); }
-    if (full == null) { Telegram.send(cfg.hubToken(), chatId, "보관된 전문이 없어요. 예: /full 퍼플렉시티"); return; }
-    Telegram.sendCard(tokenFor(a), chatId, badge(a) + " · 전문", full);
+    if (full == null) { say(chatId, "보관된 전문이 없어요. 예: /full 퍼플렉시티"); return; }
+    card(a, chatId, badge(a) + " · 전문", full);
   }
 
   // ---------- 비서에게 묻기 ----------
@@ -473,7 +527,7 @@ public class RelayService extends Service {
       String cur = rc.text();
       long now = SystemClock.uptimeMillis();
       if (!cur.equals(prev)) { prev = cur; lastChange = now; }
-      if (now - lastTyping > 5000) { Telegram.typing(tokenFor(a), cfg.chatId()); lastTyping = now; }
+      if (now - lastTyping > 5000) { if (cfg.discord()) Discord.typing(tokenFor(a), cfg.chatId()); else Telegram.typing(tokenFor(a), cfg.chatId()); lastTyping = now; }
       if (!rc.isEmpty() && now - lastChange >= stable && !d.busy(a.pkg)) { r.done = true; break; }
       if (rc.isEmpty() && now - start > giveUpIfEmptyMs) break;
     }
@@ -512,7 +566,7 @@ public class RelayService extends Service {
     if (!reply.isEmpty()) {
       synchronized (lastFull) { lastFull.put(a.id, keep); lastFullWho = a.id; }
       remember(a.name, reply);
-      if (t.synth) post(a, "📋 정리\n" + Router.more(Router.clip(reply, 1500), reply, a.id));
+      if (t.synth) postMain(a, "📋 정리\n" + Router.more(Router.clip(reply, 1500), reply, a.id));
       else post(a, (followUp ? "(이어서) " : "") + Router.more(Router.brief(reply, BRIEF), reply, a.id) + (done ? "" : "\n…(아직 작업 중, 이어지는 답이 오면 올릴게요)"));
     } else if (!done) {
       post(a, "…작업 중이에요. 답이 오면 올릴게요.");
@@ -649,13 +703,113 @@ public class RelayService extends Service {
     boolean own = a != null && !cfg.agentCfg(a.id).optString("token", "").isEmpty();
     String body = a == null || own ? text : "[" + a.name + "] " + text;
     Log.i(TAG, "post " + (a == null ? "relay" : a.id) + ": " + body);
-    if (a == null) { outbox.submit(() -> Telegram.send(token, cfg.chatId(), text)); return; } // 중계 알림은 짧게 평문
+    if (a == null) { final long ch = cfg.chatId(); outbox.submit(() -> say(ch, text)); return; } // 중계 알림은 짧게 평문
+    final long ch = cfg.chatId();
+    if (cfg.discord()) {
+      long panel = cfg.panel(a.id);
+      if (panel != 0 && panel != ch && !a.id.equals(cfg.lead())) {
+        // 패널은 자기 채널에서 일하고, 지휘실엔 한 줄 소식만(최종 보고는 리더의 정리)
+        String first = text.replaceFirst("^\\s+", "");
+        int nl = first.indexOf('\n');
+        String line = cut((nl > 0 ? first.substring(0, nl) : first).replace("[요약]", "").trim(), 80);
+        outbox.submit(() -> card(a, panel, badge(a), text));
+        outbox.submit(() -> say(ch, RelayService.dot(a) + " " + a.name + " → <#" + panel + ">  " + line));
+        return;
+      }
+      outbox.submit(() -> card(a, ch, badge(a), text));
+      return;
+    }
     String header = own ? "" : badge(a);
-    outbox.submit(() -> Telegram.sendCard(token, cfg.chatId(), header, text));
+    outbox.submit(() -> Telegram.sendCard(token, ch, header, text));
+  }
+
+  /** 패널 채널과 상관없이 지휘실(chatId)에 올린다: 리더의 최종 정리 */
+  void postMain(Router.Agent a, String text) {
+    final long ch = cfg.chatId();
+    Log.i(TAG, "post main " + a.id + ": " + text);
+    if (cfg.discord()) outbox.submit(() -> card(a, ch, badge(a), text));
+    else post(a, text);
+  }
+
+  // ---------- 매일 정해진 시각에 자동으로 맡기기 ----------
+  // 설정: "schedule": [{"at": "07:30", "text": "@그록 @퍼플렉시티 오늘 네이버·X 이슈 5개 정리"}, ...]
+  // at은 폰 시계 기준 HH:mm, days를 주면 그 요일만("월화수목금"). 한 항목은 하루 한 번만 돈다.
+
+  void runSchedule() {
+    try {
+      JSONArray sc = cfg.json.optJSONArray("schedule");
+      if (sc == null || sc.length() == 0) return;
+      java.util.Calendar now = java.util.Calendar.getInstance();
+      String hm = String.format(java.util.Locale.US, "%02d:%02d", now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE));
+      String day = String.format(java.util.Locale.US, "%tF", now);
+      String dow = "일월화수목금토".substring(now.get(java.util.Calendar.DAY_OF_WEEK) - 1, now.get(java.util.Calendar.DAY_OF_WEEK));
+      JSONObject fired = cfg.json.optJSONObject("scheduleFired");
+      if (fired == null) fired = new JSONObject();
+      for (int i = 0; i < sc.length(); i++) {
+        JSONObject e = sc.optJSONObject(i);
+        if (e == null) continue;
+        String at = e.optString("at", ""), text = e.optString("text", "").trim(), days = e.optString("days", "");
+        if (text.isEmpty() || at.compareTo(hm) > 0 || !days.isEmpty() && !days.contains(dow)) continue;
+        String key = i + "@" + at;
+        if (day.equals(fired.optString(key))) continue;
+        // 늦게 켜졌어도 30분 안이면 돌리고, 그보다 늦으면 오늘은 건너뛴다
+        int late = minutes(hm) - minutes(at);
+        fired.put(key, day);
+        cfg.put("scheduleFired", fired);
+        if (late > 30) { Log.i(TAG, "예약 건너뜀(늦음): " + at); continue; }
+        post(null, "⏰ 예약 작업 " + at + ": " + cut(text, 80));
+        userSays(text);
+      }
+    } catch (Exception ex) {
+      Log.w(TAG, "schedule: " + ex);
+    }
+  }
+
+  private static int minutes(String hm) {
+    try { return Integer.parseInt(hm.substring(0, 2)) * 60 + Integer.parseInt(hm.substring(3, 5)); } catch (Exception e) { return 0; }
+  }
+
+  /** 짧은 평문 알림(허브 봇 이름으로) */
+  void say(long chatId, String text) {
+    if (cfg.discord()) Discord.send(cfg.hubToken(), chatId, text);
+    else Telegram.send(cfg.hubToken(), chatId, text);
+  }
+
+  /**
+   * 비서 답 카드. 디스코드: 웹후크가 있으면 비서 이름으로, 비서 전용 봇 토큰이 있으면 그 봇으로,
+   * 둘 다 없으면 허브 봇이 색 카드에 이름을 달아 올린다.
+   */
+  void card(Router.Agent a, long chatId, String header, String body) {
+    if (!cfg.discord()) { Telegram.sendCard(tokenFor(a), chatId, header, body); return; }
+    body = body.replace("▶ 더보기 /full_", "▶ 더보기 !full "); // 디스코드에선 /명령이 링크가 아니다
+    boolean own = a != null && !cfg.agentCfg(a.id).optString("token", "").isEmpty();
+    // 웹후크는 만든 채널에만 올라간다 → 지휘실은 webhookUrl, 패널 채널은 그 패널의 panelWebhook
+    String owner = chatId == cfg.chatId() ? null : cfg.panelOwner(chatId);
+    String hook = own ? "" : chatId == cfg.chatId() ? cfg.webhook()
+        : owner == null ? "" : cfg.agentCfg(owner).optString("panelWebhook", "");
+    boolean named = own || Discord.validWebhook(hook);
+    String head = named ? header.replaceFirst("^\\S+ <b>[^<]*</b>( · )?", "") : header; // 이름으로 올라가면 머리말의 이름은 뺀다
+    Discord.sendCard(tokenFor(a), hook, chatId, head, body, color(a), a == null ? "" : a.name);
+  }
+
+  /** 디스코드 카드 색(badge의 동그라미와 같은 색) */
+  static int color(Router.Agent a) {
+    switch (a == null ? "" : a.id) {
+      case "duet": return 0x9B59B6;
+      case "chatgpt": return 0x2ECC71;
+      case "gemini": return 0x3498DB;
+      case "perplexity": return 0x8D6E63;
+      case "grok": return 0x2C2F33;
+      case "muse": return 0xE67E22;
+      case "pickle": return 0xF1C40F;
+      default: return 0xBDC3C7;
+    }
   }
 
   /** 비서마다 색 표시 + 굵은 이름 */
-  static String badge(Router.Agent a) {
+  static String badge(Router.Agent a) { return dot(a) + " <b>" + Telegram.esc(a.name) + "</b>"; }
+
+  static String dot(Router.Agent a) {
     String dot;
     switch (a.id) {
       case "duet": dot = "🟣"; break;
@@ -667,6 +821,6 @@ public class RelayService extends Service {
       case "pickle": dot = "🟡"; break;
       default: dot = "⚪";
     }
-    return dot + " <b>" + Telegram.esc(a.name) + "</b>";
+    return dot;
   }
 }

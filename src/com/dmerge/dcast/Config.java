@@ -91,6 +91,32 @@ final class Config {
 
   String hubToken() { return json.optString("hubToken", ""); }
   long chatId() { return json.optLong("chatId", 0); }
+  /** "discord"면 디스코드 채널, 그 밖엔 텔레그램 */
+  boolean discord() { return "discord".equalsIgnoreCase(json.optString("platform", "telegram")); }
+  String platformName() { return discord() ? "디스코드" : "텔레그램"; }
+  /** 디스코드: 비서가 자기 이름으로 말하게 하는 채널 웹후크 주소(선택) */
+  String webhook() { return json.optString("webhookUrl", ""); }
+
+  /** 디스코드 패널 채널: agents.<id>.panel 에 그 비서 전용 채널 ID. 없으면 0 */
+  long panel(String id) {
+    JSONObject o = agentCfg(id);
+    try { return Long.parseLong(o.optString("panel", "0").trim()); } catch (NumberFormatException e) { return 0; }
+  }
+
+  /** 이 채널을 패널로 쓰는 비서 id, 없으면 null */
+  String panelOwner(long channel) {
+    if (channel == 0) return null;
+    for (Router.Agent a : agents()) if (panel(a.id) == channel) return a.id;
+    return null;
+  }
+
+  /** 지켜볼 디스코드 채널들: 지휘실(chatId) + 켜진 비서의 패널 채널 */
+  java.util.List<Long> channels() {
+    java.util.List<Long> out = new ArrayList<>();
+    if (chatId() != 0) out.add(chatId());
+    for (Router.Agent a : agents()) { long p = panel(a.id); if (p != 0 && !out.contains(p)) out.add(p); }
+    return out;
+  }
   String lead() { return json.optString("lead", "duet"); }
   int maxHops() { return json.optInt("maxHops", 4); }
   int timeoutSec() { return json.optInt("timeoutSec", 150); }
