@@ -90,7 +90,17 @@ final class Config {
   private void save() { sp.edit().putString("cfg", json.toString()).apply(); }
 
   String hubToken() { return json.optString("hubToken", ""); }
-  long chatId() { return json.optLong("chatId", 0); }
+  long chatId() { return id(json.opt("chatId")); }
+
+  /**
+   * ID 읽기. 디스코드 ID(18~19자리)는 글자("123…")로 적는데, 안드로이드 org.json의 optLong은
+   * 글자를 double로 바꿔서 끝자리가 뭉개진다(1583629213389291541 → …520). 그래서 직접 읽는다.
+   */
+  static long id(Object v) {
+    if (v instanceof Number) return ((Number) v).longValue();
+    if (v instanceof String) { try { return Long.parseLong(((String) v).trim()); } catch (NumberFormatException e) { return 0; } }
+    return 0;
+  }
   /** "discord"면 디스코드 채널, 그 밖엔 텔레그램 */
   boolean discord() { return "discord".equalsIgnoreCase(json.optString("platform", "telegram")); }
   String platformName() { return discord() ? "디스코드" : "텔레그램"; }
@@ -100,7 +110,7 @@ final class Config {
   /** 디스코드 패널 채널: agents.<id>.panel 에 그 비서 전용 채널 ID. 없으면 0 */
   long panel(String id) {
     JSONObject o = agentCfg(id);
-    try { return Long.parseLong(o.optString("panel", "0").trim()); } catch (NumberFormatException e) { return 0; }
+    return id(o.opt("panel"));
   }
 
   /** 이 채널을 패널로 쓰는 비서 id, 없으면 null */
@@ -125,7 +135,7 @@ final class Config {
   boolean isOwner(long id) {
     JSONArray a = json.optJSONArray("ownerIds");
     if (a == null) return false;
-    for (int i = 0; i < a.length(); i++) if (a.optLong(i) == id) return true;
+    for (int i = 0; i < a.length(); i++) if (id(a.opt(i)) == id) return true;
     return false;
   }
 
