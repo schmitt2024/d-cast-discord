@@ -181,10 +181,11 @@ $guide = @'
 **끝난 것**
 - ✅ 엔디캐스트 서버, 봇(엔디캐스트 HUB) 초대, 채널 7개·웹후크, 설정 파일(dcast.config.json)
 - ✅ D-Cast·Freefall 보안 검수, 디스코드판 개조(긴 ID 끝자리 버그 수정 포함)
+- ✅ 앱 자동 빌드(코드를 고치면 GitHub이 새 APK를 만들어 Releases에 올림), 📌게시판·지침서
 
 **남은 일**
 1. 공폰 준비(토요일 예정) → 기종·안드로이드 버전 알려 주기. **은행·결제 앱 금지.**
-2. PC에 JDK 17·Android SDK 설치 → `bash build.sh` → `bash setup-phone.sh` → `bash dcast.sh config dcast.config.json`
+2. 앱(APK)은 **GitHub이 자동으로 만들어 둠** → 저장소 Releases의 「D-Cast 최신 앱」에서 `dcast.apk` 받기. PC엔 Git Bash·adb만 있으면 됨 → 공폰 USB 연결 → `bash setup-phone.sh` → `bash dcast.sh config dcast.config.json`
 3. 공폰 Claude 앱에 `d-cast` 프로젝트 만들고 6번 지침 붙여 넣기
 4. 사장님이 블로그 지침(유튜브·참고 유튜버 자료 활용 방식) 찾아 주기 → 클로드가 수집→초안 흐름 만들기
 5. 봇 권한 정리: 준비가 끝나면 서버 설정 → 역할에서 봇의 채널 관리·웹후크 관리 끄기
