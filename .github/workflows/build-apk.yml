@@ -1,0 +1,73 @@
+# 코드를 올리면 GitHub 서버에서 D-Cast 앱(APK)을 만들어 'apk-latest' 릴리스에 올린다.
+# 서명 키: 저장소 Secrets에 DCAST_KEYSTORE_B64·DCAST_KEYSTORE_PASS가 있으면 그것을,
+# 없으면 첫 빌드 때 만든 키를 GitHub 캐시에 두고 계속 쓴다(같은 키여야 폰에서 업데이트 설치가 된다).
+name: build-apk
+on:
+  push:
+    branches: [discord]
+    paths: ['src/**', 'res/**', 'AndroidManifest.xml', 'build.sh', 'test/**', '.github/workflows/build-apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: { group: build-apk, cancel-in-progress: false }
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      HAS_SECRET: ${{ secrets.DCAST_KEYSTORE_B64 != '' }}   # 단계의 if에서 쓰려면 job 단계에 둬야 한다
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - name: Android SDK (platform 36, build-tools 36.0.0)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: 서명 키 (캐시)
+        if: ${{ env.HAS_SECRET != 'true' }}
+        uses: actions/cache@v4
+        with: { path: .ks, key: dcast-keystore-v1 }
+
+      - name: 서명 키 준비
+        env:
+          KS_B64: ${{ secrets.DCAST_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.DCAST_KEYSTORE_PASS }}
+        run: |
+          mkdir -p .ks
+          if [ -n "$KS_B64" ]; then
+            # 비밀 키는 캐시 폴더(.ks) 밖에 둔다
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/dcast.keystore"
+            echo "DCAST_KEYSTORE_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "DCAST_KEYSTORE=$RUNNER_TEMP/dcast.keystore" >> "$GITHUB_ENV"
+            exit 0
+          else
+            if [ ! -f .ks/dcast.keystore ]; then
+              openssl rand -base64 24 | tr -d '\n/+=' > .ks/pass
+              keytool -genkeypair -keystore .ks/dcast.keystore -storepass "$(cat .ks/pass)" -keypass "$(cat .ks/pass)" \
+                -alias dcast -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=D-Cast" >/dev/null
+              echo "::notice::새 서명 키를 만들어 캐시에 저장했어요."
+            fi
+            echo "::add-mask::$(cat .ks/pass)"
+            echo "DCAST_KEYSTORE_PASS=$(cat .ks/pass)" >> "$GITHUB_ENV"
+          fi
+          echo "DCAST_KEYSTORE=$PWD/.ks/dcast.keystore" >> "$GITHUB_ENV"
+
+      - name: 빌드 (자체 점검 포함)
+        run: bash build.sh
+
+      - name: 릴리스에 올리기
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp build/dcast.apk dcast.apk
+          gh release delete apk-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create apk-latest dcast.apk --target "$GITHUB_SHA" --title "D-Cast 최신 앱" \
+            --notes "디스코드판 D-Cast 최신 빌드 ($(date -u +%F) · ${GITHUB_SHA::7}). 공폰 설치: PC에서 bash setup-phone.sh (build/dcast.apk 자리에 이 파일을 두기)"
+
+      - uses: actions/upload-artifact@v4
+        with: { name: dcast-apk, path: build/dcast.apk }
