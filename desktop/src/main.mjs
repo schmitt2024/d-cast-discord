@@ -378,41 +378,67 @@ export class App {
 
   async refreshBoards(repost = false) { for (const a of this.agents) if (a.panel) await this.refreshBoard(a, repost); }
 
-  /** '!' 없이 말로 한 짧은 부탁 중 D-Cast가 직접 할 일(보고창·유튜브·블로그·사용량)을 명령으로 바꾼다. 아니면 [] → AI에게 질문 */
+  /** '!' 없이 말로 한 부탁 중 D-Cast가 직접 할 일(보고창·유튜브·블로그·사용량)을 명령으로 바꾼다. 아니면 [] → AI에게 질문 */
   understand(text) {
-    if (text.length > 200) return [];
+    const urls = [...new Set((text.match(/https?:\/\/[^\s<>]+/g) || []).map(u => u.replace(/[),.]+$/, '')))];
+    const handles = [...new Set((text.match(/(^|\s)@[A-Za-z0-9_.-]{3,}/g) || []).map(h => h.trim()).filter(h => !this.router.find(h.slice(1))))];
+    if (!urls.length && !handles.length && text.length > 200) return [];
+    // 주소·@채널·흔한 부탁 말을 빼고 남는 게 거의 없으면 "등록해 달라"는 뜻으로 본다
+    const rest = text.replace(/https?:\/\/[^\s<>]+/g, '').replace(/(^|\s)@[A-Za-z0-9_.-]{3,}/g, '')
+      .replace(/블로그|유튜브|유트브|youtube|blog|채널|주소|링크|연결|추가|등록|넣어|붙여|체크|확인|정리|보고창|보고|해줘|해 줘|해주세요|줘|좀|이거|여기|전부|다|들|[\s.,!?~:;·\-]/gi, '');
+    const plain = rest.length <= 6;
+    const tubeWord = /유튜브|유트브|youtube/i.test(text);
     const out = [];
-    const urls = text.match(/https?:\/\/\S+/g) || [];
-    const handles = (text.match(/(^|\s)@[A-Za-z0-9_.-]{3,}/g) || []).map(h => h.trim()).filter(h => !this.router.find(h.slice(1)));
-    const onlyHandles = handles.length && text.replace(/(^|\s)@[A-Za-z0-9_.-]{3,}/g, '').replace(/유튜브|유트브|youtube|채널|연결|추가|해줘|해 줘|[\s.,!?]/gi, '') === '';
-    if (/보고창/.test(text) && !urls.length && !handles.length) out.push('!보고창');
-    if (/유튜브|유트브|youtube/i.test(text) || onlyHandles) {
-      for (const h of handles) out.push(`!유튜브 ${h.slice(1)} ${h}`);
-      for (const u of urls.filter(u => /youtube\.com|youtu\.be/.test(u))) out.push(`!유튜브 ${(u.match(/@([\w.-]+)/) || [, '유튜브'])[1]} ${u}`);
+    const isTube = u => /youtube\.com|youtu\.be/.test(u);
+    if ((tubeWord || plain) && handles.length) for (const h of handles) out.push(`!유튜브 ${h.slice(1)} ${h}`);
+    if (tubeWord || plain) for (const u of urls.filter(isTube)) out.push(`!유튜브 ${(u.match(/@([\w.-]+)/) || [, '유튜브'])[1]} ${u}`);
+    if (/블로그|blog/i.test(text) || plain) for (const u of urls.filter(u => !isTube(u))) out.push(`!블로그 ${blogName(u)} ${u}`);
+    if (!out.length && !urls.length && !handles.length) {
+      if (/보고창|(블로그|유튜브|유트브).{0,12}(체크|확인|정리|현황|어때|보여)/.test(text)) out.push('!보고창');
+      else if (/^(사용량|사용량\s*(보여|알려)\S*)$/.test(text.trim())) out.push('!사용량');
     }
-    if (/블로그|blog/i.test(text)) {
-      for (const u of urls.filter(u => !/youtube\.com|youtu\.be/.test(u))) {
-        let name = '블로그'; try { name = new URL(u).hostname.replace(/^(www|m)\./, '').split('.')[0]; } catch {}
-        out.push(`!블로그 ${name} ${u}`);
-      }
-    }
-    if (!out.length && /^(사용량|사용량\s*(보여|알려)\S*)$/.test(text.trim())) out.push('!사용량');
     return out;
+  }
+
+  /** 블로그·유튜브 여러 개를 한 번에: 하나씩 확인해서 연결됨 / 이미 있음 / 실패로 정리해 한 번에 알려 준다 */
+  async addMany(cmds, ch = this.main, title = '확인 결과') {
+    const R = this.report, ok = [], had = [], bad = [];
+    const key = u => { const s = String(u).trim().toLowerCase(); if (s.startsWith('@')) return s; try { const x = new URL(s.startsWith('http') ? s : 'https://' + s); return x.hostname.replace(/^www\./, '') + (/youtube\.com$/.test(x.hostname) ? x.pathname.replace(/\/$/, '') : ''); } catch { return s; } };
+    for (const c of cmds) {
+      const p = c.trim().split(/\s+/);
+      const kind = /유튜브|youtube/.test(p[0]) ? 'youtube' : 'blog';
+      const url = p[p.length - 1], name = p.slice(1, -1).join(' ');
+      const dup = R.s.items.find(i => i.name === name || key(i.url) === key(url) || (i.home && key(i.home) === key(url)));
+      if (dup) { had.push(dup.name); continue; }
+      try { await R.add(kind, name, url); ok.push(R.find(name) || R.s.items.at(-1)); }
+      catch (e) { bad.push(`❌ **${name}** (${url}) — ${e.message}`); }
+    }
+    this.save();
+    const lines = [`📋 **${title}** — ${cmds.length}개 중 ✅ ${ok.length} · ⏭️ ${had.length} · ❌ ${bad.length}`];
+    if (ok.length) lines.push('\n✅ **새로 연결**', ...ok.map(it => R.line(it)));
+    if (had.length) lines.push(`\n⏭️ **이미 연결돼 있음**: ${had.join(', ')}`);
+    if (bad.length) lines.push('\n❌ **연결 못 함** (주소가 맞는지, 블로그가 공개인지 확인해 주세요)', ...bad);
+    if (ok.length || had.length) lines.push(`\n📊 현황판: <#${R.s.channel}>`);
+    await this.say(ch, lines.join('\n'));
+    if (ok.length) await this.refreshReport(true, false);
   }
 
   /** 처음 한 번: 보고창이 없으면 만들고, 알고 있는 블로그·유튜브를 미리 붙여 둔다 */
   async seedReport() {
     const R = this.report;
-    if (R.s.seeded) return;
-    R.s.seeded = true; this.save();
+    const ver = R.s.seeded === true ? 1 : (R.s.seeded || 0);
+    if (ver >= SEED_VERSION) return;
+    R.s.seeded = SEED_VERSION; this.save();
     if (!R.s.channel && !(await this.makeReportChannel())) return;
-    for (const [kind, name, url] of SEED_SOURCES) {
-      if (R.find(name)) continue;
-      try { await R.add(kind, name, url); } catch (e) { log('보고창 미리 연결 실패', name, e.message); }
+    if (ver >= 1) { // 예전에 한 번 준비했으면 새로 알게 된 것만 붙이고 정리해서 알린다
+      const more = SEED_SOURCES.filter(([, name]) => !R.find(name)).map(([kind, name, url]) => `!${kind === 'youtube' ? '유튜브' : '블로그'} ${name} ${url}`);
+      if (more.length) await this.addMany(more, this.main, '블로그 주소 자동 연결');
+      return;
     }
-    this.save();
-    await this.say(this.main, `📊 보고창을 준비했어요: <#${R.s.channel}> — ${SEED_SOURCES.map(s => s[1]).join(', ')} 연결. 나머지 블로그는 「블로그 https://주소」처럼 말만 하면 붙어요.`);
-    await this.refreshReport(true, false);
+    await this.say(this.main, `📊 보고창을 준비했어요: <#${R.s.channel}> — 사장님 블로그·유튜브를 하나씩 확인해서 붙일게요. 다른 주소는 그냥 붙여넣기만 하면 돼요.`);
+    const all = SEED_SOURCES.filter(([, name]) => !R.find(name)).map(([kind, name, url]) => `!${kind === 'youtube' ? '유튜브' : '블로그'} ${name} ${url}`);
+    if (all.length) await this.addMany(all, this.main, '블로그·유튜브 연결');
+    else await this.refreshReport(true, false);
   }
 
   status() {
@@ -439,6 +465,11 @@ export class App {
     const auto = m.channelId === this.main ? this.understand(text) : [];
     if (auto.length) {
       log('알아들음', auto.join(' / '));
+      const adds = auto.filter(c => /^!(블로그|유튜브) /.test(c));
+      if (adds.length > 1 && adds.length === auto.length) {
+        await this.say(this.main, `🤖 알아들었어요 → 주소 ${adds.length}개를 하나씩 확인할게요… (조금 걸려요)`);
+        return this.addMany(adds, this.main);
+      }
       await this.say(this.main, `🤖 알아들었어요 → ${auto.map(c => '`' + c + '`').join(' · ')}`);
       for (const c of auto) await this.command(c, m.channelId);
       return;
@@ -506,7 +537,21 @@ const SEED_SOURCES = [
   ['blog', '꿈의 세상', 'https://dream-ledger.blogspot.com'],
   ['youtube', 'CLIMBLOOM', '@CLIMBLOOM'],
   ['youtube', 'Harbor Echo Horizon', '@HarborEchoHorizon'],
+  ['blog', '칠이공 노트', 'https://note720.blogspot.com/'],
+  ['blog', 'Wander Korea-log', 'https://wander.endic-shu.com/'],
+  ['blog', 'benefitory', 'https://benefitory.endic-shu.com/'],
+  ['blog', 'kor', 'https://kor.endic-shu.com/'],
+  ['blog', 'player', 'https://player.endic-shu.com/'],
+  ['blog', 'journey', 'https://journey.endic-shu.com/'],
+  ['blog', 'endic-shu', 'https://www.endic-shu.com/'],
 ];
+const SEED_VERSION = 2;
+
+// 주소 → 보고창 이름 (아는 블로그는 한글 이름, 나머지는 주소 앞부분)
+const BLOG_NAMES = { 'dream-ledger.blogspot.com': '꿈의 세상', 'note720.blogspot.com': '칠이공 노트', 'wander.endic-shu.com': 'Wander Korea-log' };
+function blogName(u) {
+  try { const h = new URL(u).hostname.replace(/^(www|m)\./, ''); return BLOG_NAMES[h] || h.split('.')[0]; } catch { return '블로그'; }
+}
 
 const HELP = [
   '📖 D-Cast 데스크탑 명령',

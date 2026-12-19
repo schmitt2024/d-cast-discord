@@ -195,8 +195,18 @@ try {
   userSays(MAIN, '유트브\n@climbloom2');
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!유튜브 climbloom2 @climbloom2`/) && has(MAIN, /▶️ 보고창에 연결했어요: .*climbloom2/), 15000, 'natural'), '! 없이 「유튜브 @채널」만 써도 알아듣고 연결');
   ok(!has(MAIN, /클로드 답\(일반\)[\s\S]*climbloom2/), '그 말은 AI에게 질문으로 안 넘어감');
-  app.report.s.seeded = false; await app.seedReport();
-  ok(has(MAIN, /📊 보고창을 준비했어요: <#\d+> — 꿈의 세상, CLIMBLOOM, Harbor Echo Horizon/), '처음 켤 때 보고창 준비 + 블로그·유튜브 미리 연결');
+  // 주소만 여러 줄 붙여넣기 (200자 넘음, '블로그'라는 말도 없음) → 하나씩 확인해서 한 번에 정리
+  userSays(MAIN, 'https://benefitory.endic-shu.com/\nhttps://kor.endic-shu.com/\nhttps://dream-ledger.blogspot.com/\nhttps://note720.blogspot.com/\nhttps://nope.example/\nhttps://journey.endic-shu.com/\nhttps://wander.endic-shu.com/ 이거 체크해서 정리해줘');
+  ok(await waitFor(() => has(MAIN, /📋 \*\*확인 결과\*\* — 7개 중 ✅ 5 · ⏭️ 1 · ❌ 1/), 15000, 'batch'), '주소만 붙여넣어도 알아듣고 연결됨/이미 있음/실패로 한 번에 정리');
+  ok(has(MAIN, /⏭️ \*\*이미 연결돼 있음\*\*: 꿈의 세상/) && has(MAIN, /❌ \*\*nope\*\*/) && has(MAIN, /칠이공 노트/) && has(MAIN, /Wander Korea-log/), '아는 블로그는 한글 이름, 이미 있는 건 건너뜀');
+  ok(app.report.find('꿈의 세상') && app.report.find('칠이공 노트') && app.report.find('kor'), '보고창 목록에 들어감');
+  userSays(MAIN, '블로그 현황 체크해줘');
+  ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!보고창`/), 10000, 'status'), '「블로그 현황 체크해줘」→ 보고창 새로 읽기');
+  app.report.s.seeded = true; await app.seedReport();
+  ok(await waitFor(() => has(MAIN, /📋 \*\*블로그 주소 자동 연결\*\*/), 10000, 'seed2'), '예전에 준비했으면 새로 알게 된 블로그만 자동 연결해 정리');
+  ok(app.report.find('player') && app.report.find('endic-shu'), '자동 연결: player, endic-shu');
+  app.report.s.seeded = false; app.report.s.items = []; await app.seedReport();
+  ok(has(MAIN, /📊 보고창을 준비했어요: <#\d+>/) && has(MAIN, /📋 \*\*블로그·유튜브 연결\*\* — 10개 중 ✅ 10/), '처음 켤 때 보고창 준비 + 블로그·유튜브 10개 미리 연결');
   ok(app.report.s.items.filter(i => i.feed.includes('UCabcdefghijklmnopqrstuv')).length === 1, '같은 채널은 이름이 달라도 한 번만');
   userSays(MAIN, '!블로그 없는곳 https://nope.example');
   ok(await waitFor(() => has(MAIN, /⚠️ 없는곳 연결 실패: 글 목록\(RSS\)을 못 찾았어요/), 10000, 'bad'), '잘못된 주소는 실패 안내');

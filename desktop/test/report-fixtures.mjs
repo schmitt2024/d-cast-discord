@@ -10,8 +10,9 @@ export const ytFeed = `<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.c
 <entry><id>yt:video:BBB</id><yt:videoId>BBB</yt:videoId><title>노동요 #2</title><link rel="alternate" href="https://www.youtube.com/watch?v=BBB"/><published>${iso(400)}</published><media:group><media:community><media:statistics views="800"/></media:community></media:group></entry></feed>`;
 export function makeFetch(state = { more: false }) {
   return async url => {
-    if (url.includes('blogspot.com/feeds/posts/default')) return blogger(state.more ? newEntry : '');
-    if (url.includes('blogspot.com/')) return '<html><link rel="alternate" type="application/atom+xml" href="https://dream-ledger.blogspot.com/feeds/posts/default"></html>';
+    if (url.includes('dream-ledger.blogspot.com/feeds/posts/default')) return blogger(state.more ? newEntry : '');
+    if (/(blogspot|endic-shu)\.com\/feeds\/posts\/default/.test(url)) return blogger('');
+    if (url.includes('blogspot.com/')) return `<html><link rel="alternate" type="application/atom+xml" href="${new URL(url).origin}/feeds/posts/default"></html>`;
     if (url.includes('feeds/videos.xml?channel_id=UCabcdefghijklmnopqrstuv')) return ytFeed;
     if (url.includes('youtube.com/@')) return ytPage;
     throw new Error('HTTP 404');
