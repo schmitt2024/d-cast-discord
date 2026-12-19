@@ -93,9 +93,9 @@ export class Site {
     try {
       const p = await this.open();
       const url = p.url();
-      if (/login|signin|sign-in|auth|accounts\.google/i.test(url)) return '로그인 필요';
       const el = await this.findInput(12000);
-      return el ? '정상' : '입력창을 못 찾음(로그인 또는 첫 화면 안내 확인)';
+      if (el) return '정상';
+      return /login|signin|sign-in|auth|accounts\.google/i.test(url) ? '로그인 필요' : '입력창을 못 찾음(로그인 또는 첫 화면 안내 확인)';
     } catch (e) { return '탭 오류: ' + e.message.split('\n')[0]; }
   }
 
