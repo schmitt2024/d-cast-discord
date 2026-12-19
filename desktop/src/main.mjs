@@ -6,6 +6,7 @@ import { Discord, bigger, validWebhook } from './discord.mjs';
 import { Router, brief, hitLimit } from './router.mjs';
 import { buildAgents, Site, color, dot } from './sites.mjs';
 import { Usage, bar, hoursText, windowText } from './usage.mjs';
+import { Report } from './report.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -27,6 +28,7 @@ export class App {
     this.state = fs.existsSync(this.statePath) ? JSON.parse(fs.readFileSync(this.statePath, 'utf8')) : {};
     this.state.last ||= {}; this.state.fired ||= {}; this.state.stats ||= {}; this.state.off ||= {}; this.state.urls ||= {};
     this.usage = new Usage(this.state, this.cfg.quota);
+    this.report = new Report(this.state, opts.fetchText);
     this.dc = new Discord(this.cfg.hubToken);
     this.agents = buildAgents(this.cfg);
     for (const a of this.agents) {
@@ -255,6 +257,35 @@ export class App {
       this.usage.setQuota(a.id, max, hours); this.save(); await this.refreshBoard(a);
       return this.say(ch, `${a.name} 한도: ${windowText(hours)}에 ${max}번 — 지금 ${bar(this.usage.percent(a.id))}`);
     }
+    if (cmd === '블로그' || cmd === '유튜브' || cmd === 'blog' || cmd === 'youtube') {
+      const kind = cmd === '유튜브' || cmd === 'youtube' ? 'youtube' : 'blog';
+      const url = p.length >= 3 ? p[p.length - 1] : '';
+      const name = p.slice(1, -1).join(' ').trim();
+      if (!name || !url) return this.say(ch, `쓰는 법: !${kind === 'youtube' ? '유튜브 클라임블룸 https://www.youtube.com/@채널' : '블로그 꿈의 세상 https://dream-ledger.blogspot.com'}`);
+      try {
+        await this.report.add(kind, name, url); this.save();
+        await this.say(ch, `${kind === 'youtube' ? '▶️' : '📝'} 보고창에 연결했어요: ${this.report.line(this.report.find(name))}`);
+        await this.refreshReport(true, false);
+      } catch (e) { await this.say(ch, `⚠️ ${name} 연결 실패: ${e.message}`); }
+      return;
+    }
+    if (cmd === '빼기' || cmd === 'remove') {
+      const name = p.slice(1).join(' ').trim();
+      if (!this.report.remove(name)) return this.say(ch, `보고창에 「${name}」이(가) 없어요.`);
+      this.save(); await this.refreshReport(true, false);
+      return this.say(ch, `보고창에서 뺐어요: ${name}`);
+    }
+    if (cmd === '보고창' || cmd === '보고' || cmd === 'report') {
+      const m = text.match(/<#(\d+)>/);
+      if (m) { this.report.s.channel = m[1]; this.report.s.board = ''; this.save(); }
+      if (!this.report.s.channel) {
+        const made = await this.makeReportChannel();
+        if (!made) return this.say(ch, '보고창 채널을 못 만들었어요. 디스코드에서 채널을 하나 만들고 `!보고창 #채널이름` 으로 알려 주세요.');
+      }
+      await this.say(ch, `📊 보고창: <#${this.report.s.channel}> — 지금 새로 읽는 중…`);
+      await this.refreshReport(true);
+      return;
+    }
     if (cmd === 'help' || cmd === '도움') return this.say(ch, HELP);
     return this.say(ch, this.status());
   }
@@ -301,6 +332,33 @@ export class App {
       boards[a.id] = { ch: a.panel, id: await this.dc.post1(a.panel, text) };
       this.save();
     } catch (e) { log('사용량 판 실패', a.name, e.message); }
+  }
+
+  async makeReportChannel() {
+    try {
+      const main = await this.dc.http('GET', `/channels/${this.main}`);
+      const c = await this.dc.http('POST', `/guilds/${main.guild_id}/channels`, { name: '📊보고창', type: 0, parent_id: main.parent_id || undefined, topic: '블로그·유튜브 현황 (D-Cast가 30분마다 자동으로 고쳐요)' });
+      this.report.s.channel = c.id; this.report.s.board = ''; this.save();
+      return true;
+    } catch (e) { log('보고창 채널 만들기 실패', e.message); return false; }
+  }
+
+  /** 피드를 읽고, 새 글·영상 알림을 올린 뒤 현황판을 맨 아래에 둔다 */
+  async refreshReport(repost = false, fetch = true) {
+    const R = this.report, ch = R.s.channel;
+    if (!ch || !R.s.items.length && !repost) return;
+    try {
+      const news = fetch ? await R.refresh() : [];
+      for (const { item, post } of news) {
+        await this.say(ch, `🆕 ${item.kind === 'youtube' ? '▶️ 새 영상' : '📝 새 글'} · **${item.name}**\n「${post.title}」\n${post.link}`);
+      }
+      const text = R.board();
+      if (R.s.board && !repost && !news.length) {
+        try { await this.dc.edit(ch, R.s.board, text); this.save(); return; } catch (e) { if (e.status !== 404) throw e; }
+      } else if (R.s.board) await this.dc.remove(ch, R.s.board).catch(() => {});
+      R.s.board = await this.dc.post1(ch, text);
+      this.save();
+    } catch (e) { log('보고창 오류', e.message); }
   }
 
   async refreshBoards(repost = false) { for (const a of this.agents) if (a.panel) await this.refreshBoard(a, repost); }
@@ -371,11 +429,12 @@ export class App {
     await this.pollOnce(true);
     await this.say(this.main, `🖥️ D-Cast 데스크탑 시작 — 켜진 AI: ${this.agents.filter(a => a.enabled).map(a => a.name).join(', ')}\n!check 로 로그인 상태, !도움 으로 명령을 볼 수 있어요.`);
     await this.refreshBoards(true);
-    let tick = 0, lastBoard = Date.now();
+    let tick = 0, lastBoard = Date.now(), lastReport = Date.now() - 29 * 60000; // 켜고 1분 뒤 첫 보고
     while (!this.stopped) {
       await this.pollOnce();
       if (tick++ % 15 === 0) await this.runSchedule().catch(e => log('일정 오류', e.message));
       if (Date.now() - lastBoard > 5 * 60000) { lastBoard = Date.now(); await this.refreshBoards(); }
+      if (Date.now() - lastReport > 30 * 60000) { lastReport = Date.now(); await this.refreshReport(); }
       await sleep(this.pollMs);
     }
     if (this.fatal) throw Object.assign(new Error(this.fatal), { exitCode: 3 });
@@ -393,6 +452,7 @@ const HELP = [
   '!full 이름 → 그 AI의 마지막 답 전체',
   '!on 이름 / !off 이름 · !lead 이름 · !new (모두|이름) 새 대화',
   '!url 이름 https://… → 그 AI의 웹 주소 바꾸기(피클·뮤즈·클로드 프로젝트)',
+  '!보고창 → 블로그·유튜브 현황 채널 만들기/새로 읽기 · !블로그 이름 주소 · !유튜브 이름 주소 · !빼기 이름',
 ].join('\n');
 
 // 직접 실행할 때만 시작

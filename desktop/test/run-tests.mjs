@@ -9,6 +9,7 @@ import { App } from '../src/main.mjs';
 import { Router, brief } from '../src/router.mjs';
 import { diffBody } from '../src/sites.mjs';
 
+import { makeFetch } from './report-fixtures.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'OK  ' : 'FAIL') + ' ' + m); if (!c) fails++; };
@@ -61,7 +62,7 @@ for (const [id, [kind, name, reply]] of Object.entries(SITES)) {
 const MAIN = '1000000000000000001', PANEL_P = '1000000000000000002', PANEL_G = '1000000000000000003', OWNER = '1583629213389291541';
 let seq = 1583629213389291600n;
 const msgs = { [MAIN]: [], [PANEL_P]: [], [PANEL_G]: [] };
-const posted = [], deleted = [], edits = [];
+const posted = [], deleted = [], edits = [], made = [];
 const dsrv = http.createServer((q, res) => {
   let body = '';
   q.on('data', c => body += c);
@@ -69,6 +70,8 @@ const dsrv = http.createServer((q, res) => {
     const m = q.url.match(/^\/api\/v10\/channels\/(\d+)\/(messages|typing)/);
     res.setHeader('content-type', 'application/json');
     if (q.headers.authorization !== 'Bot test-token') { res.statusCode = 401; return res.end('{}'); }
+    if (q.method === 'GET' && q.url === `/api/v10/channels/${MAIN}`) return res.end(JSON.stringify({ id: MAIN, guild_id: '77', parent_id: '88' }));
+    if (q.method === 'POST' && q.url === '/api/v10/guilds/77/channels') { const b = JSON.parse(body); made.push(b); return res.end(JSON.stringify({ id: '1000000000000000010' })); }
     if (!m) { res.statusCode = 404; return res.end('{}'); }
     const ch = m[1];
     if (m[2] === 'typing') { res.statusCode = 204; return res.end(); }
@@ -115,7 +118,8 @@ fs.writeFileSync(cfgPath, '\uFEFF' + JSON.stringify({
   schedule: [{ at: '00:00', text: '@챗지피티 일정 시험' }],
 }));
 
-const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300 });
+const feedState = { more: false };
+const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState) });
 const waitFor = async (fn, ms, what) => { const until = Date.now() + ms; while (Date.now() < until) { if (fn()) return true; await sleep(250); } console.log('  (기다림 끝:', what, ')'); return false; };
 const has = (ch, re) => posted.some(p => p.ch === ch && re.test(p.text));
 try {
@@ -173,6 +177,23 @@ try {
   const lastP = (msgs[PANEL_P] || []).at(-1);
   ok(lastP && /📊 실시간 사용량/.test(lastP.content), '퍼플 채널 맨 아래 글이 사용량 판');
   ok(msgs[PANEL_P].filter(x => /📊 실시간 사용량/.test(x.content)).length === 1, '판은 채널마다 하나만');
+  userSays(MAIN, '!보고창');
+  ok(await waitFor(() => has(MAIN, /📊 보고창: <#1000000000000000010>/), 10000, 'make ch') && made[0]?.name === '📊보고창' && made[0]?.parent_id === '88', '!보고창 만 쓰면 같은 분류에 채널을 만들어 줌');
+  const REPORT = '1000000000000000009';
+  userSays(MAIN, `!보고창 <#${REPORT}>`);
+  ok(await waitFor(() => has(MAIN, /📊 보고창: <#1000000000000000009>/), 10000, 'report ch'), '!보고창 #채널 로 보고창 정하기');
+  userSays(MAIN, '!블로그 꿈의 세상 dream-ledger.blogspot.com');
+  ok(await waitFor(() => has(MAIN, /📝 보고창에 연결했어요: 🟢 \*\*꿈의 세상\*\* — 총 128편/), 10000, 'blog add'), '!블로그 이름(띄어쓰기 포함) 주소');
+  userSays(MAIN, '!유튜브 클라임블룸 https://www.youtube.com/@climbloom');
+  ok(await waitFor(() => has(MAIN, /▶️ 보고창에 연결했어요: .*클라임블룸\*\* — 최근 7일 영상 1개/), 10000, 'yt add'), '!유튜브 @채널 주소 → 채널 번호 찾아 연결');
+  ok(await waitFor(() => (msgs[REPORT] || []).some(x => /블로그 1개[\s\S]*꿈의 세상[\s\S]*유튜브 1개[\s\S]*조회 1,234/.test(x.content)), 10000, 'board'), '보고창에 현황판');
+  ok(!has(REPORT, /🆕/), '처음 연결할 땐 옛 글을 새 글로 안 알림');
+  feedState.more = true; await app.refreshReport();
+  ok(has(REPORT, /🆕 📝 새 글 · \*\*꿈의 세상\*\*\n「1151회 새 기록」/), '새 글이 올라오면 보고창에 알림');
+  ok(/📊 \*\*블로그·유튜브 보고창/.test((msgs[REPORT] || []).at(-1)?.content || ''), '현황판은 늘 맨 아래');
+  ok((msgs[REPORT] || []).filter(x => /📊 \*\*블로그·유튜브 보고창/.test(x.content)).length === 1, '현황판은 하나만');
+  userSays(MAIN, '!블로그 없는곳 https://nope.example');
+  ok(await waitFor(() => has(MAIN, /⚠️ 없는곳 연결 실패: 글 목록\(RSS\)을 못 찾았어요/), 10000, 'bad'), '잘못된 주소는 실패 안내');
   ok(posted.every(p => p.pings && p.pings.parse.length === 0), '알림(멘션) 안 울림');
   ok(JSON.parse(fs.readFileSync(path.join(dir, 'dcast-desktop.state.json'), 'utf8')).last[MAIN] > '1583629213389291600', '마지막 글 ID 저장(큰 숫자 그대로)');
 } finally {
