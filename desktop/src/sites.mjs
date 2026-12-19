@@ -83,7 +83,7 @@ export class Site {
         const pick = list => [...list].filter(el => visible(el) && !el.disabled && el.getAttribute('aria-hidden') !== 'true').pop();
         return (sel && pick(document.querySelectorAll(sel))) || pick(document.querySelectorAll('textarea')) || pick(document.querySelectorAll('[contenteditable]:not([contenteditable="false"]), [role="textbox"]')) || null;
       }, this.a.sel.input || '');
-      const el = h.asElement();
+      const el = h.asElement() || await p.locator('textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], input[placeholder]:not([type="search"]):not([type="hidden"])').filter({ visible: true }).last().elementHandle({ timeout: 500 }).catch(() => null);
       if (el) return el;
       await sleep(700);
     }
