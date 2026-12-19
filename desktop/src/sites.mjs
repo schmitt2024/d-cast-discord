@@ -139,7 +139,7 @@ export class Site {
     const got = await input.evaluate(el => el.innerText.trim().length);
     if (got < Math.min(20, text.trim().length)) {
       await input.evaluate(el => { el.focus(); document.execCommand('selectAll'); document.execCommand('delete'); });
-      await input.page().keyboard.insertText(text);
+      await this.page.keyboard.insertText(text); // ElementHandle 에는 page() 가 없다
     }
   }
 
