@@ -47,7 +47,7 @@ export function buildAgents(cfg) {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const hostOf = u => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return ''; } };
+export const hostOf = u => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return ''; } };
 
 export class Site {
   constructor(agent, context, opts = {}) {

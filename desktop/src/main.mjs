@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Discord, bigger, validWebhook } from './discord.mjs';
 import { Router, brief, hitLimit } from './router.mjs';
-import { buildAgents, Site, color, dot } from './sites.mjs';
+import { buildAgents, Site, color, dot, hostOf } from './sites.mjs';
 import { Usage, bar, hoursText, windowText } from './usage.mjs';
 import { Report } from './report.mjs';
 
@@ -73,7 +73,22 @@ export class App {
     this.siteOpts = { timeoutSec: this.cfg.timeoutSec || 150, stableSec: this.cfg.stableSec || 6, log };
     for (const a of this.agents) if (a.url) this.sites[a.id] = new Site(a, this.ctx, this.siteOpts);
     for (const a of this.agents) if (a.enabled) await this.sites[a.id].open().catch(e => log(a.name, '탭 열기 실패', e.message));
+    await this.tidyTabs().catch(e => log('탭 정리 실패', e.message));
     log('크롬 연결됨. 켜진 AI:', this.agents.filter(a => a.enabled).map(a => a.name).join(', '));
+  }
+
+  /** 같은 AI 탭이 여러 개면 D-Cast가 쓰는 하나만 남기고 닫는다 (브라우저가 지난 탭을 되살리며 쌓이는 것 정리) */
+  async tidyTabs() {
+    const keep = new Set(Object.values(this.sites).map(s => s.page).filter(Boolean));
+    const hosts = new Set(this.agents.filter(a => a.url).map(a => hostOf(a.url)).filter(Boolean));
+    let closed = 0;
+    for (const p of this.ctx.pages()) {
+      if (keep.has(p) || keep.size === 0) continue;
+      const u = p.url();
+      const blank = !u || u === 'about:blank' || /newtab|^chrome-search:/i.test(u);
+      if (blank || hosts.has(hostOf(u))) { await p.close().catch(() => {}); closed++; }
+    }
+    if (closed) log(`겹친 AI 탭 ${closed}개를 닫았어요`);
   }
 
   typingLock(fn) {

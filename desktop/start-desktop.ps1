@@ -21,9 +21,9 @@ if (-not (Test-Chrome)) {
   else { $list = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"); $prof = 'chrome-profile' }
   $chrome = $list | Where-Object { Test-Path $_ } | Select-Object -First 1
   if (-not $chrome) { Write-Host "❌ 브라우저를 못 찾았어요" -ForegroundColor Red; Read-Host; exit }
-  $sites = 'https://claude.ai/new', 'https://chatgpt.com/', 'https://gemini.google.com/app', 'https://www.perplexity.ai/', 'https://grok.com/'
+  # AI 탭은 D-Cast가 없는 것만 열어요 (여기서 주소를 넘기면 켤 때마다 탭이 5개씩 늘어남)
   $chromeArgs = @("--remote-debugging-port=$port", "--user-data-dir=`"$Root\$prof`"", '--no-first-run',
-    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows') + $sites
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows')
   Start-Process $chrome -ArgumentList $chromeArgs
   for ($i = 0; $i -lt 30 -and -not (Test-Chrome); $i++) { Start-Sleep 1 }
 }
