@@ -11,18 +11,24 @@ Add-Type -Namespace DCast -Name Power -MemberDefinition '[DllImport("kernel32.dl
 $cfg = @('F:\클라임블룸\dcast.config.json', (Join-Path $Root 'dcast.config.json')) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $cfg) { Write-Host "❌ dcast.config.json 을 못 찾았어요 (F:\클라임블룸 확인)" -ForegroundColor Red; Read-Host; exit }
 
-function Test-Chrome { try { Invoke-RestMethod 'http://127.0.0.1:9222/json/version' -TimeoutSec 2 | Out-Null; $true } catch { $false } }
+# 어떤 브라우저를 쓸지: 설정 파일에 "browser": "aside" 이면 Aside, 아니면 크롬
+$conf = [IO.File]::ReadAllText($cfg) | ConvertFrom-Json
+$useAside = ($conf.browser -eq 'aside')
+$port = if ($conf.cdp) { ([uri]$conf.cdp).Port } elseif ($useAside) { 9223 } else { 9222 }
+function Test-Chrome { try { Invoke-RestMethod "http://127.0.0.1:$port/json/version" -TimeoutSec 2 | Out-Null; $true } catch { $false } }
 if (-not (Test-Chrome)) {
-  $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-  if (-not $chrome) { Write-Host "❌ 크롬이 없어요" -ForegroundColor Red; Read-Host; exit }
+  if ($useAside) { $list = @("$env:ProgramFiles\Aside\Application\Aside.exe", "$env:LOCALAPPDATA\Aside\Application\Aside.exe"); $prof = 'aside-profile' }
+  else { $list = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"); $prof = 'chrome-profile' }
+  $chrome = $list | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $chrome) { Write-Host "❌ 브라우저를 못 찾았어요" -ForegroundColor Red; Read-Host; exit }
   $sites = 'https://claude.ai/new', 'https://chatgpt.com/', 'https://gemini.google.com/app', 'https://www.perplexity.ai/', 'https://grok.com/'
-  $chromeArgs = @('--remote-debugging-port=9222', "--user-data-dir=`"$Root\chrome-profile`"", '--no-first-run',
+  $chromeArgs = @("--remote-debugging-port=$port", "--user-data-dir=`"$Root\$prof`"", '--no-first-run',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows') + $sites
   Start-Process $chrome -ArgumentList $chromeArgs
   for ($i = 0; $i -lt 30 -and -not (Test-Chrome); $i++) { Start-Sleep 1 }
 }
-Write-Host "✅ AI 전용 크롬 켜짐 — 처음이면 각 탭에서 로그인해 주세요 (평소 크롬과 따로예요)" -ForegroundColor Green
-Write-Host "   크롬 창은 최소화해도 되지만 닫지는 마세요."
+Write-Host "✅ AI 전용 브라우저($(if ($useAside) {'Aside'} else {'크롬'})) 켜짐 — 처음이면 각 탭에서 로그인해 주세요 (평소 크롬과 따로예요)" -ForegroundColor Green
+Write-Host "   브라우저 창은 최소화해도 되지만 닫지는 마세요."
 
 while ($true) {
   & "$Root\node\node.exe" "$Root\app\src\main.mjs" $cfg

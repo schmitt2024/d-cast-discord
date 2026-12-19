@@ -20,6 +20,9 @@ AI 전용 크롬 창이 Claude·ChatGPT·Gemini·Perplexity·Grok 웹사이트�
 - AI 웹 주소는 디스코드에서 바꿉니다: `!url 피클 https://…`, `!url 클로드 https://claude.ai/project/…`
 - 사이트 화면이 바뀌어 입력창·답을 못 찾으면 `agents.<이름>.selectors`(`input`/`send`/`answer`/`stop`)로 고칠 수 있어요. 답 칸을 못 찾으면 화면 전·후 비교로 답을 가져옵니다.
 
+## 크롬 대신 Aside 쓰기
+설정 파일에 `"browser": "aside"`, `"cdp": "http://127.0.0.1:9223"` 를 넣으면 start-desktop 이 Aside(전용 프로필 `aside-profile`)를 조종 모드로 켭니다.
+
 ## 안전
 - 사장님(ownerIds) 말만 듣습니다. 다른 사람 글은 무시.
 - 피클은 `@피클`로 직접 부를 때만. 다른 AI가 `@피클`이라고 쓰거나 `@모두`여도 안 갑니다.
