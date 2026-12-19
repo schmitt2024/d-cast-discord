@@ -62,7 +62,7 @@ for (const [id, [kind, name, reply]] of Object.entries(SITES)) {
 const MAIN = '1000000000000000001', PANEL_P = '1000000000000000002', PANEL_G = '1000000000000000003', OWNER = '1583629213389291541';
 let seq = 1583629213389291600n;
 const msgs = { [MAIN]: [], [PANEL_P]: [], [PANEL_G]: [] };
-const posted = [], deleted = [], edits = [], made = [];
+const posted = [], deleted = [], edits = [], made = [], patched = [];
 const dsrv = http.createServer((q, res) => {
   let body = '';
   q.on('data', c => body += c);
@@ -71,7 +71,9 @@ const dsrv = http.createServer((q, res) => {
     res.setHeader('content-type', 'application/json');
     if (q.headers.authorization !== 'Bot test-token') { res.statusCode = 401; return res.end('{}'); }
     if (q.method === 'GET' && q.url === `/api/v10/channels/${MAIN}`) return res.end(JSON.stringify({ id: MAIN, guild_id: '77', parent_id: '88' }));
-    if (q.method === 'POST' && q.url === '/api/v10/guilds/77/channels') { const b = JSON.parse(body); made.push(b); return res.end(JSON.stringify({ id: '1000000000000000010' })); }
+    if (q.method === 'POST' && q.url === '/api/v10/guilds/77/channels') { const b = JSON.parse(body); made.push(b); return res.end(JSON.stringify({ id: String(1000000000000000010n + BigInt(made.length - 1)) })); }
+    const cm = q.url.match(/^\/api\/v10\/channels\/(\d+)$/);
+    if (q.method === 'PATCH' && cm) { patched.push({ id: cm[1], ...JSON.parse(body) }); return res.end('{}'); }
     if (!m) { res.statusCode = 404; return res.end('{}'); }
     const ch = m[1];
     if (m[2] === 'typing') { res.statusCode = 204; return res.end(); }
@@ -178,22 +180,29 @@ try {
   ok(lastP && /📊 실시간 사용량/.test(lastP.content), '퍼플 채널 맨 아래 글이 사용량 판');
   ok(msgs[PANEL_P].filter(x => /📊 실시간 사용량/.test(x.content)).length === 1, '판은 채널마다 하나만');
   userSays(MAIN, '!보고창');
-  ok(await waitFor(() => has(MAIN, /📊 보고창: <#1000000000000000010>/), 10000, 'make ch') && made[0]?.name === '📊보고창' && made[0]?.parent_id === '88', '!보고창 만 쓰면 같은 분류에 채널을 만들어 줌');
-  const REPORT = '1000000000000000009';
-  userSays(MAIN, `!보고창 <#${REPORT}>`);
-  ok(await waitFor(() => has(MAIN, /📊 보고창: <#1000000000000000009>/), 10000, 'report ch'), '!보고창 #채널 로 보고창 정하기');
+  const [CAT, SUM, BLOG, YT, IG, TH] = [10, 11, 12, 13, 14, 15].map(n => String(1000000000000000000n + BigInt(n)));
+  ok(await waitFor(() => has(MAIN, /📊 보고서: 📊종합 <#\d+> · 📝블로그 <#\d+> · ▶️유튜브 <#\d+> · 📸인스타 <#\d+> · 🧵스레드 <#\d+>/), 10000, 'make ch'), '!보고창 → 보고서 창 5개 안내');
+  ok(made[0]?.type === 4 && made[0]?.name === '📊 보고서', '「📊 보고서」 분류를 만듦');
+  ok(made.slice(1).map(m => m.name).join(',') === '📊종합,📝블로그,▶️유튜브,📸인스타,🧵스레드' && made.slice(1).every(m => m.parent_id === CAT), '종합·블로그·유튜브·인스타·스레드 창을 분류 안에 만듦');
   userSays(MAIN, '!블로그 꿈의 세상 dream-ledger.blogspot.com');
-  ok(await waitFor(() => has(MAIN, /📝 보고창에 연결했어요: 🟢 \*\*꿈의 세상\*\* — 총 128편/), 10000, 'blog add'), '!블로그 이름(띄어쓰기 포함) 주소');
+  ok(await waitFor(() => has(MAIN, new RegExp(`📝 보고서에 연결했어요: 🟢 \\*\\*꿈의 세상\\*\\* — 총 128편[\\s\\S]*<#${BLOG}>`)), 10000, 'blog add'), '!블로그 이름(띄어쓰기 포함) 주소 → 블로그 창 안내');
   userSays(MAIN, '!유튜브 클라임블룸 https://www.youtube.com/@climbloom');
-  ok(await waitFor(() => has(MAIN, /▶️ 보고창에 연결했어요: .*클라임블룸\*\* — 최근 7일 영상 1개/), 10000, 'yt add'), '!유튜브 @채널 주소 → 채널 번호 찾아 연결');
-  ok(await waitFor(() => (msgs[REPORT] || []).some(x => /블로그 1개[\s\S]*꿈의 세상[\s\S]*유튜브 1개[\s\S]*조회 1,234/.test(x.content)), 10000, 'board'), '보고창에 현황판');
-  ok(!has(REPORT, /🆕/), '처음 연결할 땐 옛 글을 새 글로 안 알림');
+  ok(await waitFor(() => has(MAIN, /▶️ 보고서에 연결했어요: .*클라임블룸\*\* — 최근 7일 영상 1개/), 10000, 'yt add'), '!유튜브 @채널 주소 → 채널 번호 찾아 연결');
+  ok(await waitFor(() => has(BLOG, /📝 \*\*블로그 현황판\*\*[\s\S]*꿈의 세상/) && has(YT, /▶️ \*\*유튜브 현황판\*\*[\s\S]*조회 1,234/), 10000, 'boards'), '블로그·유튜브가 각자 창에 따로 현황판');
+  ok(!has(BLOG, /클라임블룸/) && !has(YT, /꿈의 세상/), '블로그 창엔 블로그만, 유튜브 창엔 유튜브만');
+  ok(has(BLOG, /📈 진행: 최근 30일 2편 · 평균 7일에 1편/) && has(BLOG, /💬 반응: 최근 7일 댓글 1개 · 총 42개\n　　최근 댓글 「번호 잘 보고 갑니다」 5시간 전/) && has(BLOG, /🔎 검색어·검색 순위·방문 수는 구글 서치 콘솔 연결이 필요해요/), '블로그 창: 진행 상황 · 댓글 반응 · 검색 자료 안내');
+  ok(await waitFor(() => has(SUM, new RegExp(`📊 \\*\\*종합 보고서\\*\\*[\\s\\S]*📝 \\*\\*블로그\\*\\* 1개 · 🟢1[\\s\\S]*<#${BLOG}>[\\s\\S]*📸 \\*\\*인스타\\*\\* 0개[\\s\\S]*🧵 \\*\\*스레드\\*\\* 0개`)), 10000, 'summary'), '종합 창: 칸별 개수·상태·바로가기');
+  ok(!has(BLOG, /🆕/), '처음 연결할 땐 옛 글을 새 글로 안 알림');
   feedState.more = true; await app.refreshReport();
-  ok(has(REPORT, /🆕 📝 새 글 · \*\*꿈의 세상\*\*\n「1151회 새 기록」/), '새 글이 올라오면 보고창에 알림');
-  ok(/📊 \*\*블로그·유튜브 보고창/.test((msgs[REPORT] || []).at(-1)?.content || ''), '현황판은 늘 맨 아래');
-  ok((msgs[REPORT] || []).filter(x => /📊 \*\*블로그·유튜브 보고창/.test(x.content)).length === 1, '현황판은 하나만');
+  ok(has(BLOG, /🆕 📝 새 글 · \*\*꿈의 세상\*\*\n「1151회 새 기록」/) && !has(YT, /🆕/), '새 글 알림은 그 칸 창에만');
+  ok(/📝 \*\*블로그 현황판/.test((msgs[BLOG] || []).at(-1)?.content || ''), '현황판은 늘 맨 아래');
+  ok((msgs[BLOG] || []).filter(x => /블로그 현황판/.test(x.content)).length === 1, '현황판은 창마다 하나만');
+  userSays(MAIN, '인스타 https://www.instagram.com/endic.shu/');
+  ok(await waitFor(() => has(MAIN, /📸 보고서에 연결했어요: 🔗 \*\*endic\.shu\*\*/) && has(IG, /📸 \*\*인스타 현황판\*\*[\s\S]*endic\.shu[\s\S]*공식 연결/), 10000, 'insta'), '인스타 주소 → 인스타 창 (공개 목록 없음 안내)');
+  userSays(MAIN, '스레드 @endic_shu');
+  ok(await waitFor(() => has(MAIN, /`!스레드 endic_shu @endic_shu`/) && has(TH, /🧵 \*\*스레드 현황판\*\*[\s\S]*threads\.com\/@endic_shu/), 10000, 'threads'), '「스레드 @아이디」→ 스레드 창');
   userSays(MAIN, '유트브\n@climbloom2');
-  ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!유튜브 climbloom2 @climbloom2`/) && has(MAIN, /▶️ 보고창에 연결했어요: .*climbloom2/), 15000, 'natural'), '! 없이 「유튜브 @채널」만 써도 알아듣고 연결');
+  ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!유튜브 climbloom2 @climbloom2`/) && has(MAIN, /▶️ 보고서에 연결했어요: .*climbloom2/), 15000, 'natural'), '! 없이 「유튜브 @채널」만 써도 알아듣고 연결');
   ok(!has(MAIN, /클로드 답\(일반\)[\s\S]*climbloom2/), '그 말은 AI에게 질문으로 안 넘어감');
   // 주소만 여러 줄 붙여넣기 (200자 넘음, '블로그'라는 말도 없음) → 하나씩 확인해서 한 번에 정리
   userSays(MAIN, 'https://benefitory.endic-shu.com/\nhttps://kor.endic-shu.com/\nhttps://dream-ledger.blogspot.com/\nhttps://note720.blogspot.com/\nhttps://nope.example/\nhttps://journey.endic-shu.com/\nhttps://wander.endic-shu.com/ 이거 체크해서 정리해줘');
@@ -203,10 +212,11 @@ try {
   userSays(MAIN, '블로그 현황 체크해줘');
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!보고창`/), 10000, 'status'), '「블로그 현황 체크해줘」→ 보고창 새로 읽기');
   app.report.s.seeded = true; await app.seedReport();
-  ok(await waitFor(() => has(MAIN, /📋 \*\*블로그 주소 자동 연결\*\*/), 10000, 'seed2'), '예전에 준비했으면 새로 알게 된 블로그만 자동 연결해 정리');
+  ok(await waitFor(() => has(MAIN, /📋 \*\*블로그 주소 자동 연결\*\*/) && has(MAIN, /📊 보고서를 창별로 나눴어요/), 10000, 'seed2'), '예전에 준비했으면 창을 나누고 새로 알게 된 블로그만 자동 연결해 정리');
+  ok(made.length === 6 && patched.some(x => x.id === SUM && x.parent_id === CAT), '이미 있는 창은 다시 안 만듦');
   ok(app.report.find('player') && app.report.find('endic-shu'), '자동 연결: player, endic-shu');
   app.report.s.seeded = false; app.report.s.items = []; await app.seedReport();
-  ok(has(MAIN, /📊 보고창을 준비했어요: <#\d+>/) && has(MAIN, /📋 \*\*블로그·유튜브 연결\*\* — 10개 중 ✅ 10/), '처음 켤 때 보고창 준비 + 블로그·유튜브 10개 미리 연결');
+  ok(has(MAIN, /📊 보고서를 준비했어요 → 📊종합/) && has(MAIN, /📋 \*\*블로그·유튜브 연결\*\* — 10개 중 ✅ 10/), '처음 켤 때 보고서 준비 + 블로그·유튜브 10개 미리 연결');
   ok(app.report.s.items.filter(i => i.feed.includes('UCabcdefghijklmnopqrstuv')).length === 1, '같은 채널은 이름이 달라도 한 번만');
   userSays(MAIN, '!블로그 없는곳 https://nope.example');
   ok(await waitFor(() => has(MAIN, /⚠️ 없는곳 연결 실패: 글 목록\(RSS\)을 못 찾았어요/), 10000, 'bad'), '잘못된 주소는 실패 안내');
