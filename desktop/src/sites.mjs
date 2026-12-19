@@ -16,6 +16,7 @@ export const AGENTS = [
   { id: 'grok', name: '그록', aliases: ['그록', 'grok'], role: 'X(트위터) 실시간 반응·트렌드', url: 'https://grok.com/',
     sel: { input: 'textarea, div[contenteditable="true"]', send: 'button[type="submit"]',
       answer: 'div.message-bubble', stop: 'button[aria-label*="Stop"], button[aria-label*="중지"]' } },
+  { id: 'sider', name: '사이더', aliases: ['사이더', 'sider', '사이드'], role: '여러 AI 모델을 한곳에서(사이더)', url: 'https://sider.ai/chat', sel: {} },
   { id: 'muse', name: '뮤즈', aliases: ['뮤즈', 'muse'], role: '이미지·인스타 감성', url: '', sel: {} },
   { id: 'pickle', name: '피클', aliases: ['피클', 'pickle'], role: '개인 기억·일정(직접 부를 때만)', url: '', sel: {}, guarded: true },
 ];
