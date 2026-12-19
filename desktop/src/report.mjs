@@ -4,10 +4,10 @@
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) DCastReport/1.0';
 const DAY = 86400000;
 export const SECTIONS = [
-  { kind: 'blog', icon: '📝', title: '블로그', ch: '📝블로그', example: 'https://주소', news: '📝 새 글' },
-  { kind: 'youtube', icon: '▶️', title: '유튜브', ch: '▶️유튜브', example: '@채널', news: '▶️ 새 영상' },
-  { kind: 'insta', icon: '📸', title: '인스타', ch: '📸인스타', example: 'https://www.instagram.com/아이디', news: '📸 새 게시물' },
-  { kind: 'threads', icon: '🧵', title: '스레드', ch: '🧵스레드', example: 'https://www.threads.com/@아이디', news: '🧵 새 글' },
+  { kind: 'blog', icon: '📝', title: '블로그', ch: '📋블로그-현황', cat: '📝 블로그', example: 'https://주소', news: '📝 새 글' },
+  { kind: 'youtube', icon: '▶️', title: '유튜브', ch: '📋유튜브-현황', cat: '▶️ 유튜브', example: '@채널', news: '▶️ 새 영상' },
+  { kind: 'insta', icon: '📸', title: '인스타', ch: '📋인스타-현황', cat: '📸 인스타', example: 'https://www.instagram.com/아이디', news: '📸 새 게시물' },
+  { kind: 'threads', icon: '🧵', title: '스레드', ch: '📋스레드-현황', cat: '🧵 스레드', example: 'https://www.threads.com/@아이디', news: '🧵 새 글' },
 ];
 const MANUAL = new Set(['insta', 'threads']);
 

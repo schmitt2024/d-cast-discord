@@ -180,10 +180,11 @@ try {
   ok(lastP && /📊 실시간 사용량/.test(lastP.content), '퍼플 채널 맨 아래 글이 사용량 판');
   ok(msgs[PANEL_P].filter(x => /📊 실시간 사용량/.test(x.content)).length === 1, '판은 채널마다 하나만');
   userSays(MAIN, '!보고창');
-  const [CAT, SUM, BLOG, YT, IG, TH] = [10, 11, 12, 13, 14, 15].map(n => String(1000000000000000000n + BigInt(n)));
-  ok(await waitFor(() => has(MAIN, /📊 보고서: 📊종합 <#\d+> · 📝블로그 <#\d+> · ▶️유튜브 <#\d+> · 📸인스타 <#\d+> · 🧵스레드 <#\d+>/), 10000, 'make ch'), '!보고창 → 보고서 창 5개 안내');
+  const [CAT, SUM, CB, BLOG, CY, YT, CI, IG, CT, TH] = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map(n => String(1000000000000000000n + BigInt(n)));
+  ok(await waitFor(() => has(MAIN, /📊 보고서: 📊종합 <#\d+> · 📋블로그-현황 <#\d+> · 📋유튜브-현황 <#\d+> · 📋인스타-현황 <#\d+> · 📋스레드-현황 <#\d+>/), 10000, 'make ch'), '!보고창 → 보고서 창 5개 안내');
   ok(made[0]?.type === 4 && made[0]?.name === '📊 보고서', '「📊 보고서」 분류를 만듦');
-  ok(made.slice(1).map(m => m.name).join(',') === '📊종합,📝블로그,▶️유튜브,📸인스타,🧵스레드' && made.slice(1).every(m => m.parent_id === CAT), '종합·블로그·유튜브·인스타·스레드 창을 분류 안에 만듦');
+  ok(made.slice(1).map(m => m.name).join(',') === '📊종합,📝 블로그,📋블로그-현황,▶️ 유튜브,📋유튜브-현황,📸 인스타,📋인스타-현황,🧵 스레드,📋스레드-현황' && made[1].parent_id === CAT, '📊 보고서엔 종합, 블로그·유튜브·인스타·스레드는 각자 분류');
+  ok([[CB, BLOG], [CY, YT], [CI, IG], [CT, TH]].every(([c, ch]) => made.find(m => m.parent_id === c && m.name.startsWith('📋'))) && [CB, CY, CI, CT].every(c => made.find(m => m.type === 4 && String(1000000000000000010n + BigInt(made.indexOf(m))) === c)), '현황 창은 각 분류 안 맨 위');
   userSays(MAIN, '!블로그 꿈의 세상 dream-ledger.blogspot.com');
   ok(await waitFor(() => has(MAIN, new RegExp(`📝 보고서에 연결했어요: 🟢 \\*\\*꿈의 세상\\*\\* — 총 128편[\\s\\S]*<#${BLOG}>`)), 10000, 'blog add'), '!블로그 이름(띄어쓰기 포함) 주소 → 블로그 창 안내');
   userSays(MAIN, '!유튜브 클라임블룸 https://www.youtube.com/@climbloom');
@@ -201,7 +202,7 @@ try {
   ok(await waitFor(() => has(MAIN, /📸 보고서에 연결했어요: 🔗 \*\*endic\.shu\*\*/) && has(IG, /📸 \*\*인스타 현황판\*\*[\s\S]*endic\.shu[\s\S]*공식 연결/), 10000, 'insta'), '인스타 주소 → 인스타 창 (공개 목록 없음 안내)');
   const own = n => app.report.s.itemChans?.[n]?.channel;
   ok(await waitFor(() => own('꿈의 세상') && own('클라임블룸') && own('endic.shu'), 10000, 'item chans'), '블로그·유튜브·인스타는 하나마다 개별 창');
-  ok(made.some(m => m.name === '📝🔓꿈의 세상' && m.parent_id === CAT) && made.some(m => m.name === '▶️클라임블룸') && made.some(m => m.name === '📸endic.shu'), '개별 창 이름: 📝🔓꿈의 세상 · ▶️클라임블룸 · 📸endic.shu');
+  ok(made.some(m => m.name === '🔓꿈의 세상' && m.parent_id === CB) && made.some(m => m.name === '클라임블룸' && m.parent_id === CY) && made.some(m => m.name === 'endic.shu' && m.parent_id === CI), '개별 창은 제 분류 안에: 🔓꿈의 세상(블로그) · 클라임블룸(유튜브) · endic.shu(인스타)');
   await app.refreshReport();
   ok(has(own('꿈의 세상'), /📝 \*\*꿈의 세상\*\* 현황판[\s\S]*🗂️ \*\*최근 글\*\*[\s\S]*「1151회 새 기록」[\s\S]*💬 \*\*최근 댓글\*\*[\s\S]*번호 잘 보고 갑니다/), '블로그 개별 창: 최근 글 5개 + 최근 댓글');
   ok(has(own('클라임블룸'), /▶️ \*\*클라임블룸\*\* 현황판[\s\S]*「클라임블룸 러닝곡 #3」 .* 조회 1,234/), '유튜브 개별 창: 최근 영상 + 조회수');
@@ -209,8 +210,8 @@ try {
   userSays(MAIN, '블로그 https://secret.endic-shu.com/');
   ok(await waitFor(() => has(MAIN, /보고서에 연결했어요: 🔒 \*\*secret\*\* — 비공개 블로그/), 10000, 'private'), '비공개 블로그도 넣고 🔒 표시');
   await app.refreshReport();
-  ok(made.some(m => m.name === '📝🔒secret') || patched.some(x => x.name === '📝🔒secret'), '비공개 블로그 창 이름 앞에 🔒');
-  ok(made.some(m => m.name === '📝🔓꿈의 세상') || patched.some(x => x.id === own('꿈의 세상') && x.name === '📝🔓꿈의 세상'), '공개 블로그 창 이름 앞에 🔓');
+  ok(made.some(m => m.name === '🔒secret') || patched.some(x => x.name === '🔒secret'), '비공개 블로그 창 이름 앞에 🔒');
+  ok(made.some(m => m.name === '🔓꿈의 세상') || patched.some(x => x.id === own('꿈의 세상') && x.name === '🔓꿈의 세상'), '공개 블로그 창 이름 앞에 🔓');
   ok(has(BLOG, /🔓 공개 \d+개: 꿈의 세상[\s\S]*🔒 비공개 1개: secret/), '📝블로그 창 맨 위에 공개·비공개 목록');
   userSays(MAIN, '블로그 방향 정리해줘');
   ok(await waitFor(() => has(MAIN, /`!방향`/) && has(own('꿈의 세상'), /🧭 \*\*꿈의 세상 블로그 방향\*\*/), 30000, 'direction'), '「블로그 방향 정리해줘」→ 정리 담당 AI가 블로그 창에 방향 정리');
@@ -218,7 +219,7 @@ try {
   ok(/현황판/.test((msgs[own('꿈의 세상')] || []).at(-1)?.content || ''), '방향 정리 뒤에도 현황판은 맨 아래');
   userSays(MAIN, '스레드 @endic_shu');
   ok(await waitFor(() => has(MAIN, /`!스레드 endic_shu @endic_shu`/) && has(TH, /🧵 \*\*스레드 현황판\*\*[\s\S]*threads\.com\/@endic_shu/), 10000, 'threads'), '「스레드 @아이디」→ 스레드 창');
-  ok(!app.report.s.itemChans?.endic_shu, '스레드는 개별 창 없이 🧵스레드 창 하나');
+  ok(await waitFor(() => made.some(m => m.name === 'endic_shu' && m.parent_id === CT), 10000, 'th chan'), '스레드도 🧵 스레드 분류 안에 개별 창');
   userSays(MAIN, '유트브\n@climbloom2');
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!유튜브 climbloom2 @climbloom2`/) && has(MAIN, /▶️ 보고서에 연결했어요: .*climbloom2/), 15000, 'natural'), '! 없이 「유튜브 @채널」만 써도 알아듣고 연결');
   ok(!has(MAIN, /클로드 답\(일반\)[\s\S]*climbloom2/), '그 말은 AI에게 질문으로 안 넘어감');
@@ -230,9 +231,12 @@ try {
   userSays(MAIN, '블로그 현황 체크해줘');
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!보고창`/), 10000, 'status'), '「블로그 현황 체크해줘」→ 보고창 새로 읽기');
   app.report.s.seeded = true; await app.seedReport();
-  ok(await waitFor(() => has(MAIN, /📋 \*\*블로그 주소 자동 연결\*\*/) && has(MAIN, /📊 보고서를 창별로 나눴어요/), 10000, 'seed2'), '예전에 준비했으면 창을 나누고 새로 알게 된 블로그만 자동 연결해 정리');
-  ok(made.filter(m => m.type === 4).length === 1 && made.filter(m => m.name === '📊종합').length === 1 && new Set(made.map(m => m.name)).size === made.length && patched.some(x => x.id === SUM && x.parent_id === CAT), '이미 있는 창은 다시 안 만듦');
+  ok(await waitFor(() => has(MAIN, /📋 \*\*블로그 주소 자동 연결\*\*/) && has(MAIN, /📊 보고서를 창별로 나눴어요/) && has(MAIN, /📂 보고서를 📝블로그 · ▶️유튜브 · 📸인스타 · 🧵스레드 분류로 나눴어요/), 10000, 'seed2'), '예전에 준비했으면 창을 나누고 새로 알게 된 블로그만 자동 연결해 정리');
+  ok(made.filter(m => m.type === 4).length === 5 && made.filter(m => m.name === '📊종합').length === 1 && new Set(made.map(m => m.parent_id + m.name)).size === made.length && patched.some(x => x.id === SUM && x.parent_id === CAT), '이미 있는 창은 다시 안 만듦');
   ok(app.report.find('player') && app.report.find('endic-shu'), '자동 연결: player, endic-shu');
+  { const h = app.report.s.itemChans['Harbor Echo Horizon']; h.parent = CAT; h.label = '▶️Harbor Echo Horizon'; patched.length = 0; await app.refreshReport(false, false);
+    ok(patched.some(x => x.id === h.channel && x.parent_id === CY && x.name === '하보에코호라이즌'), '예전 창(📊 보고서 안 ▶️Harbor…)은 ▶️ 유튜브 분류로 옮기고 한글 이름 「하보에코호라이즌」'); }
+  ok(app.itemLabel({ name: 'Harbor Echo Horizon', kind: 'youtube' }) === '하보에코호라이즌' && app.itemLabel({ name: 'harborechohorizon', kind: 'insta' }) === '하보에코호라이즌', '하보에코호라이즌은 유튜브·인스타 모두 한글 창 이름');
   app.report.s.seeded = false; app.report.s.items = []; await app.seedReport();
   ok(has(MAIN, /📊 보고서를 준비했어요 → 📊종합/) && has(MAIN, /📋 \*\*블로그·유튜브 연결\*\* — 10개 중 ✅ 10/), '처음 켤 때 보고서 준비 + 블로그·유튜브 10개 미리 연결');
   ok(app.report.s.items.filter(i => i.feed.includes('UCabcdefghijklmnopqrstuv')).length === 1, '같은 채널은 이름이 달라도 한 번만');

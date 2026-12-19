@@ -359,7 +359,7 @@ export class App {
     } catch (e) { log('사용량 판 실패', a.name, e.message); }
   }
 
-  /** 「📊 보고서」 분류 아래 종합·블로그·유튜브·인스타·스레드 창을 만든다 (이미 있는 건 그대로) */
+  /** 「📊 보고서」 분류에는 종합, 그리고 「📝 블로그」「▶️ 유튜브」「📸 인스타」「🧵 스레드」 분류를 따로 만들어 각자 현황 창을 둔다 (이미 있는 건 옮기기만) */
   async makeReportChannels() {
     const R = this.report.s;
     this.triedSections = true;
@@ -369,11 +369,16 @@ export class App {
       if (!R.category) R.category = (await make({ name: '📊 보고서', type: 4 })).id;
       if (R.channel) await this.dc.http('PATCH', `/channels/${R.channel}`, { name: '📊종합', parent_id: R.category }).catch(e => log('종합 창 옮기기 실패', e.message));
       else { R.channel = (await make({ name: '📊종합', type: 0, parent_id: R.category, topic: '블로그·유튜브·인스타·스레드 한눈에 (D-Cast가 30분마다 자동으로 고쳐요)' })).id; R.board = ''; }
-      R.sections ||= {};
+      R.sections ||= {}; R.cats ||= {};
       for (const S of SECTIONS) {
-        if (R.sections[S.kind]?.channel) continue;
-        const c = await make({ name: S.ch, type: 0, parent_id: R.category, topic: `${S.title} 현황 (D-Cast가 30분마다 자동으로 고쳐요)` });
-        R.sections[S.kind] = { channel: c.id, board: '' };
+        if (!R.cats[S.kind]) { R.cats[S.kind] = (await make({ name: S.cat, type: 4 })).id; this.save(); }
+        const sec = R.sections[S.kind];
+        if (sec?.channel) {
+          if (sec.parent !== R.cats[S.kind]) await this.dc.http('PATCH', `/channels/${sec.channel}`, { name: S.ch, parent_id: R.cats[S.kind], position: 0 }).then(() => { sec.parent = R.cats[S.kind]; }).catch(e => log('현황 창 옮기기 실패', S.title, e.message));
+          continue;
+        }
+        const c = await make({ name: S.ch, type: 0, parent_id: R.cats[S.kind], position: 0, topic: `${S.title} 전체 현황 (D-Cast가 30분마다 자동으로 고쳐요)` });
+        R.sections[S.kind] = { channel: c.id, board: '', parent: R.cats[S.kind] };
         this.save();
       }
       this.save();
@@ -382,7 +387,11 @@ export class App {
   }
   makeReportChannel() { return this.makeReportChannels(); }
 
-  /** 블로그·유튜브·인스타는 하나마다 개별 창을 「📊 보고서」 분류 안에 만든다 (없는 것만) */
+  /** 개별 창 이름: 블로그는 🔓/🔒 + 이름, 나머지는 이름만 (분류가 이미 블로그·유튜브·인스타·스레드를 알려 준다) */
+  itemLabel(it) { return `${this.report.lock(it)}${chanName(it.name)}`; }
+  itemParent(it) { const R = this.report.s; return R.cats?.[it.kind] || R.category; }
+
+  /** 블로그·유튜브·인스타·스레드는 하나마다 개별 창을 그 분류 안에 만든다 (없는 것만) */
   async ensureItemChannels() {
     const R = this.report.s;
     if (!R.category) return;
@@ -392,10 +401,9 @@ export class App {
       if (!ITEM_KINDS.has(it.kind) || R.itemChans[it.name]?.channel) continue;
       try {
         guild ||= (await this.dc.http('GET', `/channels/${this.main}`)).guild_id;
-        const S = SECTIONS.find(x => x.kind === it.kind);
-        const label = `${S.icon}${this.report.lock(it)}${it.name}`;
-        const c = await this.dc.http('POST', `/guilds/${guild}/channels`, { name: label, type: 0, parent_id: R.category, topic: `${it.name} 현황 · ${it.home || it.url} (D-Cast가 30분마다 자동으로 고쳐요)` });
-        R.itemChans[it.name] = { channel: c.id, board: '', label };
+        const label = this.itemLabel(it), parent = this.itemParent(it);
+        const c = await this.dc.http('POST', `/guilds/${guild}/channels`, { name: label, type: 0, parent_id: parent, topic: `${it.name} 현황 · ${it.home || it.url} (D-Cast가 30분마다 자동으로 고쳐요)` });
+        R.itemChans[it.name] = { channel: c.id, board: '', label, parent };
         this.save();
       } catch (e) { log('개별 창 만들기 실패', it.name, e.message); return; }
     }
@@ -461,10 +469,9 @@ export class App {
       }
       for (const it of R.s.items) {
         const h = items[it.name];
-        const S = SECTIONS.find(x => x.kind === it.kind);
-        const label = S && `${S.icon}${R.lock(it)}${it.name}`;
-        if (h?.channel && label && h.label !== label) { // 공개/비공개가 바뀌면 창 이름 앞 표시도 바꾼다
-          await this.dc.http('PATCH', `/channels/${h.channel}`, { name: label }).then(() => { h.label = label; }).catch(e => log('창 이름 바꾸기 실패', it.name, e.message));
+        const label = this.itemLabel(it), parent = this.itemParent(it);
+        if (h?.channel && (h.label !== label || h.parent !== parent)) { // 공개/비공개가 바뀌거나 분류를 옮길 때 창 이름·자리도 바꾼다
+          await this.dc.http('PATCH', `/channels/${h.channel}`, { name: label, parent_id: parent }).then(() => { h.label = label; h.parent = parent; }).catch(e => log('창 이름 바꾸기 실패', it.name, e.message));
         }
         if (h?.channel) await this.putBoard(h.channel, h, R.itemBoard(it), repost || touched.has('@' + it.name)).catch(e => log('개별 창 판 오류', it.name, e.message));
       }
@@ -542,7 +549,7 @@ export class App {
     if (ver >= 1) { // 예전에 한 번 준비했으면: 창을 나누고, 새로 알게 된 것만 붙이고 정리해서 알린다
       if (ver < 3) await this.say(this.main, `📊 보고서를 창별로 나눴어요 → ${this.reportLinks()}`);
       await this.ensureItemChannels();
-      if (ver < 4) await this.say(this.main, `📂 블로그·유튜브·인스타마다 개별 창을 만들었어요 → ${Object.entries(R.s.itemChans || {}).map(([k, v]) => `<#${v.channel}>`).join(' ')}`);
+      if (ver < 5) await this.say(this.main, `📂 보고서를 📝블로그 · ▶️유튜브 · 📸인스타 · 🧵스레드 분류로 나눴어요. 각 분류 안에 하나마다 창이 있어요 → ${this.reportLinks()}`);
       const more = SEED_SOURCES.filter(([, name]) => !R.find(name)).map(([kind, name, url]) => `!${kind === 'youtube' ? '유튜브' : '블로그'} ${name} ${url}`);
       if (more.length) await this.addMany(more, this.main, '블로그 주소 자동 연결');
       await this.refreshReport(true, true);
@@ -658,8 +665,11 @@ const SEED_SOURCES = [
   ['blog', 'journey', 'https://journey.endic-shu.com/'],
   ['blog', 'endic-shu', 'https://www.endic-shu.com/'],
 ];
-const SEED_VERSION = 4;
-const ITEM_KINDS = new Set(['blog', 'youtube', 'insta']); // 스레드는 🧵스레드 창 하나에 모아 둠
+const SEED_VERSION = 5;
+const ITEM_KINDS = new Set(['blog', 'youtube', 'insta', 'threads']);
+/** 창 이름으로 쓸 한글 이름 (영어 이름은 디스코드가 소문자로 바꿔서 알아보기 어렵다) */
+const CHAN_ALIAS = { harborechohorizon: '하보에코호라이즌', climbloom: '클라임블룸' };
+const chanName = n => CHAN_ALIAS[String(n).toLowerCase().replace(/[^a-z0-9]/g, '')] || n;
 const KIND = { 블로그: 'blog', blog: 'blog', 유튜브: 'youtube', youtube: 'youtube', 인스타: 'insta', 인스타그램: 'insta', instagram: 'insta', 스레드: 'threads', threads: 'threads' };
 
 // 주소 → 보고창 이름 (아는 블로그는 한글 이름, 나머지는 주소 앞부분)
