@@ -10,6 +10,7 @@ import { Router, brief } from '../src/router.mjs';
 import { diffBody } from '../src/sites.mjs';
 
 import { makeFetch } from './report-fixtures.mjs';
+import { Google } from '../src/google.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'OK  ' : 'FAIL') + ' ' + m); if (!c) fails++; };
@@ -121,7 +122,20 @@ fs.writeFileSync(cfgPath, '\uFEFF' + JSON.stringify({
 }));
 
 const feedState = { more: false };
-const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true, noDirection: true, keepAgents: true });
+// 가짜 구글: 로그인 표 · 서치 콘솔 · 애드센스
+const gDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dcast-g-')), dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dcast-dl-')), opened = [];
+const J = (o, st = 200) => ({ ok: st < 300, status: st, json: async () => o });
+const gFetch = async (url, o = {}) => {
+  if (url.startsWith('https://oauth2.googleapis.com/token')) { const f = new URLSearchParams(o.body); return f.get('client_secret') === 'sec' ? J({ access_token: 'at', refresh_token: 'rt', expires_in: 3600 }) : J({ error: 'invalid_client' }, 401); }
+  if (o.headers?.Authorization !== 'Bearer at') return J({ error: { message: 'no auth' } }, 401);
+  if (url.endsWith('/webmasters/v3/sites')) return J({ siteEntry: [{ siteUrl: 'https://dream-ledger.blogspot.com/', permissionLevel: 'siteOwner' }, { siteUrl: 'sc-domain:endic-shu.com', permissionLevel: 'siteOwner' }] });
+  if (url.includes('/searchAnalytics/query')) { const b = JSON.parse(o.body); const wander = /wander/.test(JSON.stringify(b.dimensionFilterGroups || '')); return J(b.dimensions ? { rows: [{ keys: [wander ? '서울 여행' : '로또 번호'], clicks: 9, impressions: 300, position: 4.2 }] } : { rows: [{ clicks: wander ? 7 : 56, impressions: wander ? 210 : 1000, position: wander ? 8.5 : 12.3 }] }); }
+  if (url.endsWith('/v2/accounts')) return J({ accounts: [{ name: 'accounts/pub-1234567890123456' }] });
+  if (url.includes('reports:generate')) return J({ rows: [{ cells: [{ value: 'dream-ledger.blogspot.com' }, { value: '1234.5' }, { value: '880' }] }], totals: { cells: [{}, { value: '1234.5' }, { value: '880' }] } });
+  return J({}, 404);
+};
+const google = new Google(gDir, { fetchFn: gFetch, open: u => opened.push(u), downloads: dlDir });
+const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true, noDirection: true, keepAgents: true, google });
 const waitFor = async (fn, ms, what) => { const until = Date.now() + ms; while (Date.now() < until) { if (fn()) return true; await sleep(250); } console.log('  (기다림 끝:', what, ')'); return false; };
 const has = (ch, re) => posted.some(p => p.ch === ch && re.test(p.text));
 try {
@@ -194,7 +208,7 @@ try {
   ok(await waitFor(() => has(MAIN, /▶️ 보고서에 연결했어요: .*클라임블룸\*\* — 최근 7일 영상 1개/), 10000, 'yt add'), '!유튜브 @채널 주소 → 채널 번호 찾아 연결');
   ok(await waitFor(() => has(BLOG, /📝 \*\*블로그 현황판\*\*[\s\S]*꿈의 세상/) && has(YT, /▶️ \*\*유튜브 현황판\*\*[\s\S]*조회 1,234/), 10000, 'boards'), '블로그·유튜브가 각자 창에 따로 현황판');
   ok(!has(BLOG, /클라임블룸/) && !has(YT, /꿈의 세상/), '블로그 창엔 블로그만, 유튜브 창엔 유튜브만');
-  ok(has(BLOG, /📈 진행: 최근 30일 2편 · 평균 7일에 1편/) && has(BLOG, /💬 반응: 최근 7일 댓글 1개 · 총 42개\n　　최근 댓글 「번호 잘 보고 갑니다」 5시간 전/) && has(BLOG, /🔎 검색어·검색 순위·방문 수는 구글 서치 콘솔 연결이 필요해요/), '블로그 창: 진행 상황 · 댓글 반응 · 검색 자료 안내');
+  ok(has(BLOG, /📈 진행: 최근 30일 2편 · 평균 7일에 1편/) && has(BLOG, /💬 반응: 최근 7일 댓글 1개 · 총 42개\n　　최근 댓글 「번호 잘 보고 갑니다」 5시간 전/) && has(BLOG, /🔎 검색어·검색 순위·수익을 보려면 지휘실에 「구글 연결」이라고 써 주세요/), '블로그 창: 진행 상황 · 댓글 반응 · 검색 자료 안내');
   ok(await waitFor(() => has(SUM, new RegExp(`📊 \\*\\*종합 보고서\\*\\*[\\s\\S]*📝 \\*\\*블로그\\*\\* 1개 · 🟢1[\\s\\S]*<#${BLOG}>[\\s\\S]*📸 \\*\\*인스타\\*\\* 0개[\\s\\S]*🧵 \\*\\*스레드\\*\\* 0개`)), 10000, 'summary'), '종합 창: 칸별 개수·상태·바로가기');
   ok(!has(BLOG, /🆕/), '처음 연결할 땐 옛 글을 새 글로 안 알림');
   feedState.more = true; await app.refreshReport();
@@ -236,6 +250,19 @@ try {
   ok(!app.report.find('adsense') && !has(MAIN, /연결 실패: .*adsense|❌ \*\*adsense/) && app.report.s.adsense === 'pub-1234567890123456', '애드센스 주소는 블로그 목록에 안 들어감');
   ok(has(MAIN, /✅ \*\*꿈의 세상\*\* — ✅ 연결됨/) && has(MAIN, /⚠️ \*\*칠이공 노트\*\* — ⚠️ ads\.txt에 내 번호 없음/) && has(MAIN, /🔒 \*\*secret\*\* — 비공개라 확인 못 함/), '블로그마다 ads.txt·광고 코드 확인 결과');
   ok(has(BLOG, /💰 애드센스 연결 1개: 꿈의 세상 · ⚠️ 확인 필요/) && has(own('꿈의 세상'), /💰 애드센스: ✅ 연결됨/), '블로그 현황판과 블로그 창에 💰 애드센스 표시');
+  userSays(MAIN, '구글 연결해줘');
+  ok(await waitFor(() => has(MAIN, /🔎 \*\*구글 연결 1\/5\*\*/) && /projectcreate/.test(opened[0] || ''), 10000, 'g1'), '「구글 연결해줘」→ 구글 화면 1단계를 평소 브라우저로 열어 줌');
+  for (let k = 2; k <= 5; k++) { userSays(MAIN, '다음'); ok(await waitFor(() => has(MAIN, new RegExp(`구글 연결 ${k}/5`)), 10000, 'g' + k), `「다음」→ ${k}단계 화면`); }
+  ok(/clients\/create/.test(opened[4] || ''), '5단계는 데스크톱 앱 열쇠 만들기');
+  fs.writeFileSync(path.join(dlDir, 'client_secret_123.apps.googleusercontent.com.json'), JSON.stringify({ installed: { client_id: 'cid', client_secret: 'sec' } }));
+  userSays(MAIN, '다음');
+  ok(await waitFor(() => has(MAIN, /🔐 \*\*마지막 단계\*\*/) && /accounts\.google\.com/.test(opened[5] || ''), 10000, 'glogin'), '다운로드 폴더의 열쇠를 찾아 구글 허용 화면을 띄움');
+  { const u = new URL(opened[5]); const cb = new URL(u.searchParams.get('redirect_uri')); cb.searchParams.set('code', 'c0de'); cb.searchParams.set('state', u.searchParams.get('state')); await fetch(cb); }
+  ok(await waitFor(() => has(MAIN, /✅ \*\*구글 연결 완료\*\*[\s\S]*서치 콘솔에서 찾은 블로그 \d+개: [^\n]*꿈의 세상[\s\S]*예상 수익 ₩1,235/), 15000, 'gdone'), '허용하면 연결 완료 + 찾은 블로그·수익 요약');
+  ok(fs.existsSync(path.join(gDir, 'google-token.json')) && fs.existsSync(path.join(gDir, 'google-client.json')) && !posted.some(p => /rt|sec"/.test(p.text) && /refresh|client_secret/.test(p.text)), '로그인 표·열쇠는 PC 파일에만 (디스코드에 안 올림)');
+  ok(await waitFor(() => has(own('꿈의 세상'), /🔎 검색\(최근 28일\): 노출 1,000 · 클릭 56 · 평균 12\.3위\n　　인기 검색어: 「로또 번호」 4위/) && has(own('꿈의 세상'), /💵 수익\(최근 28일\): ₩1,235/), 10000, 'g board'), '블로그 창에 검색 노출·클릭·순위·인기 검색어와 수익');
+  ok(has(own('Wander Korea-log'), /🔎 검색\(최근 28일\): 노출 210 · 클릭 7[\s\S]*「서울 여행」/) && has(own('칠이공 노트'), /🔎 검색: 서치 콘솔에 이 블로그가 등록돼 있지 않아요/), '도메인 속성(sc-domain)도 블로그별로 나눠 읽음 · 등록 안 된 블로그는 안내');
+  ok(await waitFor(() => has(BLOG, /🔎 검색·💵 수익은 구글 서치 콘솔·애드센스에서 6시간마다 받아요/), 10000, 'g foot'), '현황판 안내가 「연결됨」으로 바뀜');
   userSays(MAIN, 'https://search.google.com/search-console?resource_id=x');
   ok(await waitFor(() => has(MAIN, /🔐 search\.google\.com는 로그인해야 열리는 관리 화면이라 블로그로 넣지 않았어요/), 10000, 'admin url'), '서치 콘솔 같은 관리 화면 주소도 블로그로 안 넣음');
   userSays(MAIN, 'https://journey.endic-shu.com/이거는 피클을 작성해');

@@ -204,6 +204,18 @@ export class Report {
       const month = r.posts.filter(p => now - p.date <= 30 * DAY);
       const gap = month.length > 1 ? (month[0].date - month.at(-1).date) / DAY / (month.length - 1) : null;
       out.push(`　📈 진행: 최근 30일 ${month.length}편${gap != null ? ` · 평균 ${gap < 1 ? '하루 ' + Math.round(1 / gap) + '편' : Math.round(gap) + '일에 1편'}` : ''}${age > 7 * DAY && last ? ` · ⚠️ ${Math.floor(age / DAY)}일째 쉬는 중` : ''}`);
+      const g = this.s.google;
+      if (it.kind === 'blog' && g?.search && detail === true) {
+        const v = g.search[it.name];
+        if (v?.none) out.push('　🔎 검색: 서치 콘솔에 이 블로그가 등록돼 있지 않아요');
+        else if (v?.err) out.push(`　🔎 검색: ⚠️ ${v.err}`);
+        else if (v) out.push(`　🔎 검색(최근 28일): 노출 ${n(v.imp)} · 클릭 ${n(v.clicks)}${v.pos ? ` · 평균 ${v.pos.toFixed(1)}위` : ''}${v.queries.length ? `\n　　인기 검색어: ${v.queries.map(q => `「${q.q}」 ${q.pos.toFixed(0)}위`).join(' · ')}` : ''}`);
+      }
+      if (it.kind === 'blog' && g?.ads && detail === true) {
+        let h = ''; try { h = new URL(it.home || it.url).hostname.replace(/^www\./, '').toLowerCase(); } catch {}
+        const a = g.ads.byHost?.[h];
+        out.push(`　💵 수익(최근 28일): ${a ? `₩${Math.round(a.won).toLocaleString('ko-KR')} · 광고 페이지 조회 ${n(a.views)}` : '아직 없음'}`);
+      }
       if (r.ads) out.push('　' + this.adsLine(r));
       if (r.comments) {
         const c7 = r.comments.filter(p => now - p.date <= 7 * DAY);
@@ -230,11 +242,18 @@ export class Report {
       }
       out.push('');
     }
-    out.push(...(list.length ? list.map(i => this.line(i, now, true).replace(/\n|$/, m => (links[i.name] ? ` → <#${links[i.name]}>` : '') + m)) : [`　아직 없음 → 지휘실에 \`${S.title} ${S.example}\` 처럼 쓰면 붙어요`]));
+    const g = this.s.google;
+    if (S.kind === 'blog' && g?.at) {
+      const sv = Object.values(g.search || {}).filter(v => v && !v.none && !v.err);
+      out.splice(out.length - 1, 0, `🔎 최근 28일 검색 클릭 ${n(sv.reduce((a, v) => a + v.clicks, 0))} · 노출 ${n(sv.reduce((a, v) => a + v.imp, 0))}${g.ads ? ` · 💵 예상 수익 ₩${Math.round(g.ads.total).toLocaleString('ko-KR')}` : ''} (블로그별 자세한 건 각 블로그 창)`);
+    }
+    out.push(...(list.length ? list.map(i => this.line(i, now, this._short ? false : 'board').replace(/\n|$/, m => (links[i.name] ? ` → <#${links[i.name]}>` : '') + m)) : [`　아직 없음 → 지휘실에 \`${S.title} ${S.example}\` 처럼 쓰면 붙어요`]));
     out.push('', MANUAL.has(S.kind)
       ? 'ℹ️ 인스타·스레드는 로그인 없이 읽을 수 있는 공개 목록이 없어서 지금은 계정 주소만 모아 둬요. 메타 공식 연결(API 토큰)을 하면 새 게시물·반응까지 자동으로 보여 줄 수 있어요.'
-      : (S.kind === 'blog' ? '🔎 검색어·검색 순위·방문 수는 구글 서치 콘솔 연결이 필요해요 (아직 미연결)\n' : '') + '🟢 2일 안에 새 글 · 🟡 7일 안 · 🔴 7일 넘게 쉼 · 30분마다 자동으로 바뀌어요');
-    return out.join('\n');
+      : (S.kind === 'blog' ? (this.s.google?.at ? `🔎 검색·💵 수익은 구글 서치 콘솔·애드센스에서 6시간마다 받아요 (${ago(Date.now() - this.s.google.at)} 받음)` : '🔎 검색어·검색 순위·수익을 보려면 지휘실에 「구글 연결」이라고 써 주세요') + '\n' : '') + '🟢 2일 안에 새 글 · 🟡 7일 안 · 🔴 7일 넘게 쉼 · 30분마다 자동으로 바뀌어요');
+    const text = out.join('\n');
+    if (text.length > 1950 && !this._short) { this._short = true; try { return this.board(kind, now, links); } finally { this._short = false; } } // 디스코드 한 글 2000자: 넘치면 블로그마다 한두 줄로
+    return text;
   }
 
   /** 블로그·유튜브 하나만 보는 개별 창의 현황판: 상태 + 최근 글·영상 5개 + 최근 댓글 */
@@ -253,7 +272,7 @@ export class Report {
       for (const c of r.comments.slice(0, 3)) out.push(`• 「${c.title.slice(0, 80)}」 ${ago(now - c.date)}`);
     }
     if (MANUAL.has(S.kind)) { out.push('', 'ℹ️ 인스타는 로그인 없이 읽을 수 있는 공개 목록이 없어서 지금은 계정 주소만 둬요. 메타 공식 연결(API 토큰)을 하면 새 게시물·반응까지 자동으로 보여 줄 수 있어요.'); return out.join('\n'); }
-    if (S.kind === 'blog') out.push('', '🔎 검색어·검색 순위·방문 수는 구글 서치 콘솔 연결이 필요해요 (아직 미연결)');
+    if (S.kind === 'blog' && !this.s.google?.at) out.push('', '🔎 검색어·검색 순위·수익을 보려면 지휘실에 「구글 연결」이라고 써 주세요');
     out.push('🟢 2일 안에 새 글 · 🟡 7일 안 · 🔴 7일 넘게 쉼 · 30분마다 자동으로 바뀌어요');
     return out.join('\n');
   }

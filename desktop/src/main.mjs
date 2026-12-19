@@ -7,6 +7,7 @@ import { Router, brief, hitLimit } from './router.mjs';
 import { buildAgents, Site, color, dot, hostOf } from './sites.mjs';
 import { Usage, bar, hoursText, windowText } from './usage.mjs';
 import { Report, SECTIONS } from './report.mjs';
+import { Google, SETUP_PAGES } from './google.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -29,6 +30,8 @@ export class App {
     this.state.last ||= {}; this.state.fired ||= {}; this.state.stats ||= {}; this.state.off ||= {}; this.state.urls ||= {};
     this.usage = new Usage(this.state, this.cfg.quota);
     this.report = new Report(this.state, opts.fetchText);
+    this.google = opts.google || new Google(path.dirname(cfgPath));
+    this.state.gsetup ||= 0;
     this.dc = new Discord(this.cfg.hubToken);
     this.agents = buildAgents(this.cfg);
     for (const a of this.agents) {
@@ -158,6 +161,55 @@ export class App {
     }
     await this.card(a.panel, a, reply);
     await this.say(this.main, `${dot(a)} ${a.name} → <#${a.panel}>\n${brief(reply, lim)}`);
+  }
+
+  /** 구글 연결: 열쇠가 없으면 구글 화면을 한 단계씩 열어 주고, 열쇠가 생기면 허용 화면을 띄운다 */
+  async googleCmd(arg, ch = this.main) {
+    const G = this.google;
+    if (G.connected && arg !== '다시') { await this.googleData(true); return this.say(ch, `🔎 구글은 이미 연결돼 있어요. ${this.googleSummary()}\n다시 연결하려면 \`!구글 다시\``); }
+    if (G.client()) return this.googleLogin(ch);
+    let step = arg === '다음' ? this.state.gsetup + 1 : (this.state.gsetup || 1);
+    if (step > SETUP_PAGES.length) { this.state.gsetup = SETUP_PAGES.length; this.save(); return this.say(ch, '📥 「JSON 다운로드」로 받은 파일을 아직 못 찾았어요. 5번 화면에서 다운로드를 누른 뒤 \`다음\`이라고 써 주세요.'); }
+    this.state.gsetup = step; this.save();
+    const [n, url, what] = SETUP_PAGES[step - 1];
+    G.open(url);
+    return this.say(ch, `🔎 **구글 연결 ${n}/${SETUP_PAGES.length}** — 평소 브라우저에 화면을 열었어요\n👉 ${what}\n${step < SETUP_PAGES.length ? '끝나면 지휘실에 \`다음\`이라고만 써 주세요.' : '다운로드가 끝나면 D-Cast가 알아서 찾아서 허용 화면을 띄워요.'}\n(화면이 안 열리면: <${url}>)`);
+  }
+
+  async googleLogin(ch = this.main) {
+    if (this.gLogging) return;
+    this.gLogging = true;
+    await this.say(ch, '🔐 **마지막 단계** — 평소 브라우저에 구글 허용 화면을 띄웠어요. 사장님 계정을 고르고, 「확인되지 않은 앱」이 나오면 「계속」, 그다음 「허용」(또는 「계속」)만 누르면 끝나요.');
+    try {
+      await this.google.login();
+      this.state.gsetup = 0; this.save();
+      await this.googleData(true);
+      await this.say(ch, `✅ **구글 연결 완료** — 서치 콘솔(검색어·순위·클릭)과 애드센스(수익)를 블로그 창에 띄워요. 6시간마다 새로 받아요.\n${this.googleSummary()}`);
+      await this.refreshReport(true, false);
+    } catch (e) { await this.say(ch, `⚠️ 구글 연결이 안 됐어요: ${e.message}\n다시 하려면 지휘실에 \`구글 연결\``); }
+    finally { this.gLogging = false; }
+  }
+
+  /** 서치 콘솔·애드센스 숫자를 받아 보고서에 넣는다 (6시간에 한 번) */
+  async googleData(force = false) {
+    const G = this.google, R = this.report;
+    if (!G.connected) {
+      if (this.state.gsetup >= SETUP_PAGES.length && G.client()) await this.googleLogin(); // 열쇠 다운로드를 끝냈으면 바로 허용 화면
+      return;
+    }
+    if (!force && Date.now() - (R.s.google?.at || 0) < 6 * 3600000) return;
+    const blogs = R.s.items.filter(i => i.kind === 'blog');
+    const g = { at: Date.now() };
+    try { g.search = await G.search(blogs); } catch (e) { g.searchErr = e.message; log('서치 콘솔 오류', e.message); }
+    try { g.ads = await G.adsense(); } catch (e) { g.adsErr = e.message; log('애드센스 오류', e.message); }
+    R.s.google = g; this.save();
+  }
+
+  googleSummary() {
+    const g = this.report.s.google || {};
+    const found = Object.entries(g.search || {}).filter(([, v]) => !v.none && !v.err).map(([k]) => k);
+    return [g.search ? `서치 콘솔에서 찾은 블로그 ${found.length}개${found.length ? ': ' + found.join(', ') : ''}` : g.searchErr ? `서치 콘솔 ⚠️ ${g.searchErr}` : '',
+      g.ads ? `애드센스 최근 28일 예상 수익 ₩${Math.round(g.ads.total).toLocaleString('ko-KR')}` : g.adsErr ? `애드센스 ⚠️ ${g.adsErr}` : ''].filter(Boolean).join(' · ');
   }
 
   restOnce() {
@@ -340,6 +392,7 @@ export class App {
       await this.refreshReport(true, false);
       return;
     }
+    if (cmd === '구글' || cmd === 'google') return this.googleCmd(p[1] || '', ch);
     if (cmd === '관리주소') return this.say(ch, `🔐 ${p[1] || '그 주소'}는 로그인해야 열리는 관리 화면이라 블로그로 넣지 않았어요. D-Cast는 관리 화면에 들어가지 않아요. 블로그를 넣으려면 블로그 첫 화면 주소를 붙여 넣어 주세요.`);
     if (cmd === '방향' || cmd === 'direction') {
       const name = p.slice(1).join(' ').trim();
@@ -531,6 +584,7 @@ export class App {
       const secs = R.s.sections || {}, items = R.s.itemChans || {};
       const chOf = (k, name) => items[name]?.channel || secs[k]?.channel || R.s.channel;
       const news = fetch ? await R.refresh() : [];
+      if (fetch) await this.googleData();
       const touched = new Set();
       for (const { item, post } of news) {
         const S = SECTIONS.find(x => x.kind === item.kind) || SECTIONS[0];
@@ -595,6 +649,9 @@ export class App {
       if (/adsense/.test(hostOfU(u) + u) && pubIn(u)) out.push(`!애드센스 ${pubIn(u).replace(/^ca-/, '')}`);
       else out.push(`!관리주소 ${hostOfU(u)}`);
     }
+    if (!urls.length && /(구글|서치\s*콘솔|search\s*console).{0,10}(연결|연동|로그인|다시)/i.test(text)) return ['!구글'];
+    if (this.state.gsetup > 0 && /^(다음|다음 화면|했어|됐어|완료)\s*[.!]?$/.test(text.trim())) return ['!구글 다음'];
+    if (urls.some(u => /search\.google\.com\/search-console/.test(u)) && !this.google.connected) return ['!구글'];
     if (!urls.length && /애드센스|adsense/i.test(text) && pubIn(text)) out.push(`!애드센스 ${pubIn(text).replace(/^ca-/, '')}`);
     for (const u of urls.filter(isInsta)) out.push(`!인스타 ${idOf(u)} ${u}`);
     for (const u of urls.filter(isThread)) out.push(`!스레드 ${idOf(u)} ${u}`);
@@ -741,7 +798,7 @@ export class App {
     let tick = 0, lastBoard = Date.now(), lastReport = Date.now() - 29 * 60000; // 켜고 1분 뒤 첫 보고
     while (!this.stopped) {
       await this.pollOnce();
-      if (tick++ % 15 === 0) await this.runSchedule().catch(e => log('일정 오류', e.message));
+      if (tick++ % 15 === 0) { await this.runSchedule().catch(e => log('일정 오류', e.message)); if (this.state.gsetup >= SETUP_PAGES.length && !this.google.connected && !this.gLogging && this.google.client()) this.googleLogin().catch(() => {}); }
       if (Date.now() - lastBoard > 5 * 60000) { lastBoard = Date.now(); await this.refreshBoards(); }
       if (Date.now() - lastReport > 30 * 60000) { lastReport = Date.now(); await this.refreshReport(); }
       await sleep(this.pollMs);
@@ -789,6 +846,7 @@ const HELP = [
   '!full 이름 → 그 AI의 마지막 답 전체',
   '!on 이름 / !off 이름 · !lead 이름 · !new (모두|이름) 새 대화',
   '!url 이름 https://… → 그 AI의 웹 주소 바꾸기(피클·뮤즈·클로드 프로젝트)',
+  '구글 연결 (또는 !구글) → 서치 콘솔·애드센스 연결: 구글 화면을 차례로 열어 주고, 끝나면 허용만 누르면 돼요',
   '!보고창 → 보고서(종합·블로그·유튜브·인스타·스레드 창) 만들기/새로 읽기 · !방향 [블로그] → 블로그 방향 정리 · !블로그·!유튜브·!인스타·!스레드 이름 주소 · !빼기 이름 · 주소만 붙여넣어도 알아서 분류',
 ].join('\n');
 
