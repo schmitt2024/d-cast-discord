@@ -285,6 +285,19 @@ export class App {
       } catch (e) { await this.say(ch, `⚠️ ${name} 연결 실패: ${e.message}`); }
       return;
     }
+    if (cmd === '애드센스' || cmd === 'adsense') {
+      const R = this.report;
+      const pub = (p[1] || '').match(/pub-\d{10,20}/)?.[0];
+      if (!pub) return this.say(ch, R.s.adsense ? `💰 애드센스 게시자 번호: ${R.s.adsense} · 블로그마다 연결 상태는 📋블로그-현황 창에 있어요` : '💰 애드센스 게시자 번호가 아직 없어요. 애드센스 화면 주소(pub-로 시작하는 번호가 들어 있는 주소)를 지휘실에 붙여 넣어 주세요.');
+      R.s.adsense = pub; this.save();
+      await this.say(ch, `💰 애드센스로 알아들었어요 (블로그 아님) — 게시자 번호 ${pub} 저장. 블로그마다 광고가 붙어 있는지 확인할게요…\nℹ️ 수익 숫자는 구글 로그인 연결(애드센스 API)을 해야 보여요. 지금은 로그인 없이 볼 수 있는 연결 상태만 봐요.`);
+      for (const it of R.s.items) if (it.kind === 'blog' && R.cache[it.name]) delete R.cache[it.name].ads;
+      await this.refreshReport(true, true);
+      const blogs = R.s.items.filter(i => i.kind === 'blog');
+      const lines = blogs.map(i => { const r = R.cache[i.name]; return r?.access === 'private' ? `🔒 **${i.name}** — 비공개라 확인 못 함` : r?.ads ? `${r.ads.txt && r.ads.code ? '✅' : '⚠️'} **${i.name}** — ${R.adsLine(r).replace(/^💰 애드센스: /, '')}` : `⏳ **${i.name}** — 못 읽음`; });
+      return this.say(ch, `💰 **애드센스 연결 확인** — 블로그 ${blogs.length}개\n${lines.join('\n')}${lines.some(l => l.startsWith('⚠️')) ? '\n\n⚠️ 표시는 블로그 설정 → 수익 창출에서 ads.txt 사용과 애드센스 연결을 켜면 대개 해결돼요.' : ''}`);
+    }
+    if (cmd === '관리주소') return this.say(ch, `🔐 ${p[1] || '그 주소'}는 로그인해야 열리는 관리 화면이라 블로그로 넣지 않았어요. D-Cast는 관리 화면에 들어가지 않아요. 블로그를 넣으려면 블로그 첫 화면 주소를 붙여 넣어 주세요.`);
     if (cmd === '방향' || cmd === 'direction') {
       const name = p.slice(1).join(' ').trim();
       if (name && !this.report.find(name)) return this.say(ch, `보고서에 「${name}」 블로그가 없어요.`);
@@ -409,6 +422,20 @@ export class App {
     }
   }
 
+  /** 예전에 블로그로 잘못 들어간 관리 화면 주소(애드센스·서치 콘솔 등)를 빼고 그 창도 지운다. 애드센스 번호는 살려서 저장 */
+  async cleanAdminItems() {
+    const R = this.report, bad = R.s.items.filter(i => { try { return /(^|\.)(google\.[a-z.]+|blogger\.com|googleusercontent\.com)$/.test(new URL(i.url).hostname); } catch { return false; } });
+    for (const it of bad) {
+      const pub = String(it.url).match(/pub-\d{10,20}/)?.[0];
+      if (pub && !R.s.adsense) R.s.adsense = pub;
+      const own = R.s.itemChans?.[it.name];
+      if (own) { await this.dc.http('DELETE', `/channels/${own.channel}`).catch(() => {}); delete R.s.itemChans[it.name]; }
+      R.remove(it.name);
+    }
+    if (bad.length) { this.save(); await this.say(this.main, `🧹 블로그로 잘못 들어갔던 관리 화면 주소 ${bad.length}개(${bad.map(i => i.name).join(', ')})를 뺐어요.${R.s.adsense ? ` 💰 애드센스 번호 ${R.s.adsense}는 저장해 두었어요.` : ''}`); }
+    return bad.length;
+  }
+
   reportLinks() {
     const R = this.report.s;
     return [R.channel && `📊종합 <#${R.channel}>`, ...SECTIONS.map(S => R.sections?.[S.kind]?.channel && `${S.ch} <#${R.sections[S.kind].channel}>`)].filter(Boolean).join(' · ');
@@ -505,9 +532,18 @@ export class App {
       for (const h of handles) out.push(`${cmd} ${h.slice(1)} ${h}`);
     }
     if (tubeWord || plain) for (const u of urls.filter(isTube)) out.push(`!유튜브 ${(u.match(/@([\w.-]+)/) || [, '유튜브'])[1]} ${u}`);
+    // 구글·블로거 관리 화면(애드센스·서치 콘솔·블로거 관리자 등)은 블로그 주소가 아니다
+    const hostOfU = u => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
+    const isAdmin = u => /(^|\.)(google\.[a-z.]+|blogger\.com|googleusercontent\.com|studio\.youtube\.com|facebook\.com|business\.facebook\.com)$/.test(hostOfU(u));
+    const pubIn = t => (t.match(/(?:ca-)?pub-\d{10,20}/) || [])[0];
+    for (const u of urls.filter(isAdmin)) {
+      if (/adsense/.test(hostOfU(u) + u) && pubIn(u)) out.push(`!애드센스 ${pubIn(u).replace(/^ca-/, '')}`);
+      else out.push(`!관리주소 ${hostOfU(u)}`);
+    }
+    if (!urls.length && /애드센스|adsense/i.test(text) && pubIn(text)) out.push(`!애드센스 ${pubIn(text).replace(/^ca-/, '')}`);
     for (const u of urls.filter(isInsta)) out.push(`!인스타 ${idOf(u)} ${u}`);
     for (const u of urls.filter(isThread)) out.push(`!스레드 ${idOf(u)} ${u}`);
-    if (/블로그|blog/i.test(text) || plain) for (const u of urls.filter(u => !isTube(u) && !isInsta(u) && !isThread(u))) out.push(`!블로그 ${blogName(u)} ${u}`);
+    if (/블로그|blog/i.test(text) || plain) for (const u of urls.filter(u => !isTube(u) && !isInsta(u) && !isThread(u) && !isAdmin(u))) out.push(`!블로그 ${blogName(u)} ${u}`);
     if (!out.length && !urls.length && !handles.length) {
       if (/방향/.test(text) && /블로그/.test(text)) out.push('!방향');
       else if (/보고창|보고서|(블로그|유튜브|유트브|인스타|스레드).{0,12}(체크|확인|정리|현황|어때|보여)/.test(text)) out.push('!보고창');
@@ -548,6 +584,7 @@ export class App {
     if (!(await this.makeReportChannels()) && !R.s.channel) return;
     if (ver >= 1) { // 예전에 한 번 준비했으면: 창을 나누고, 새로 알게 된 것만 붙이고 정리해서 알린다
       if (ver < 3) await this.say(this.main, `📊 보고서를 창별로 나눴어요 → ${this.reportLinks()}`);
+      if (ver < 6) await this.cleanAdminItems();
       await this.ensureItemChannels();
       if (ver < 5) await this.say(this.main, `📂 보고서를 📝블로그 · ▶️유튜브 · 📸인스타 · 🧵스레드 분류로 나눴어요. 각 분류 안에 하나마다 창이 있어요 → ${this.reportLinks()}`);
       const more = SEED_SOURCES.filter(([, name]) => !R.find(name)).map(([kind, name, url]) => `!${kind === 'youtube' ? '유튜브' : '블로그'} ${name} ${url}`);
@@ -665,7 +702,7 @@ const SEED_SOURCES = [
   ['blog', 'journey', 'https://journey.endic-shu.com/'],
   ['blog', 'endic-shu', 'https://www.endic-shu.com/'],
 ];
-const SEED_VERSION = 5;
+const SEED_VERSION = 6;
 const ITEM_KINDS = new Set(['blog', 'youtube', 'insta', 'threads']);
 /** 창 이름으로 쓸 한글 이름 (영어 이름은 디스코드가 소문자로 바꿔서 알아보기 어렵다) */
 const CHAN_ALIAS = { harborechohorizon: '하보에코호라이즌', climbloom: '클라임블룸' };

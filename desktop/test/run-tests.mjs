@@ -228,6 +228,13 @@ try {
   ok(await waitFor(() => has(MAIN, /📋 \*\*확인 결과\*\* — 7개 중 ✅ 5 · ⏭️ 1 · ❌ 1/), 15000, 'batch'), '주소만 붙여넣어도 알아듣고 연결됨/이미 있음/실패로 한 번에 정리');
   ok(has(MAIN, /⏭️ \*\*이미 연결돼 있음\*\*: 꿈의 세상/) && has(MAIN, /❌ \*\*nope\*\*/) && has(MAIN, /칠이공 노트/) && has(MAIN, /Wander Korea-log/), '아는 블로그는 한글 이름, 이미 있는 건 건너뜀');
   ok(app.report.find('꿈의 세상') && app.report.find('칠이공 노트') && app.report.find('kor'), '보고창 목록에 들어감');
+  userSays(MAIN, 'https://adsense.google.com/adsense/u/0/pub-1234567890123456/home');
+  ok(await waitFor(() => has(MAIN, /💰 \*\*애드센스 연결 확인\*\*/), 20000, 'adsense'), '애드센스 주소 → 블로그로 안 넣고 게시자 번호 저장 + 블로그마다 연결 확인');
+  ok(!app.report.find('adsense') && !has(MAIN, /연결 실패: .*adsense|❌ \*\*adsense/) && app.report.s.adsense === 'pub-1234567890123456', '애드센스 주소는 블로그 목록에 안 들어감');
+  ok(has(MAIN, /✅ \*\*꿈의 세상\*\* — ✅ 연결됨/) && has(MAIN, /⚠️ \*\*칠이공 노트\*\* — ⚠️ ads\.txt에 내 번호 없음/) && has(MAIN, /🔒 \*\*secret\*\* — 비공개라 확인 못 함/), '블로그마다 ads.txt·광고 코드 확인 결과');
+  ok(has(BLOG, /💰 애드센스 연결 1개: 꿈의 세상 · ⚠️ 확인 필요/) && has(own('꿈의 세상'), /💰 애드센스: ✅ 연결됨/), '블로그 현황판과 블로그 창에 💰 애드센스 표시');
+  userSays(MAIN, 'https://search.google.com/search-console?resource_id=x');
+  ok(await waitFor(() => has(MAIN, /🔐 search\.google\.com는 로그인해야 열리는 관리 화면이라 블로그로 넣지 않았어요/), 10000, 'admin url'), '서치 콘솔 같은 관리 화면 주소도 블로그로 안 넣음');
   userSays(MAIN, '블로그 현황 체크해줘');
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!보고창`/), 10000, 'status'), '「블로그 현황 체크해줘」→ 보고창 새로 읽기');
   app.report.s.seeded = true; await app.seedReport();
@@ -237,6 +244,9 @@ try {
   { const h = app.report.s.itemChans['Harbor Echo Horizon']; h.parent = CAT; h.label = '▶️Harbor Echo Horizon'; patched.length = 0; await app.refreshReport(false, false);
     ok(patched.some(x => x.id === h.channel && x.parent_id === CY && x.name === '하보에코호라이즌'), '예전 창(📊 보고서 안 ▶️Harbor…)은 ▶️ 유튜브 분류로 옮기고 한글 이름 「하보에코호라이즌」'); }
   ok(app.itemLabel({ name: 'Harbor Echo Horizon', kind: 'youtube' }) === '하보에코호라이즌' && app.itemLabel({ name: 'harborechohorizon', kind: 'insta' }) === '하보에코호라이즌', '하보에코호라이즌은 유튜브·인스타 모두 한글 창 이름');
+  { const R = app.report; R.s.adsense = ''; R.s.items.push({ kind: 'blog', name: 'adsense', url: 'https://adsense.google.com/adsense/u/0/pub-1234567890123456/home', feed: '', home: 'https://adsense.google.com', seen: [] }); R.s.itemChans.adsense = { channel: '1999999999999999999', board: '' };
+    deleted.length = 0; R.s.seeded = 5; await app.seedReport();
+    ok(!R.find('adsense') && !R.s.itemChans.adsense && R.s.adsense === 'pub-1234567890123456' && has(MAIN, /🧹 블로그로 잘못 들어갔던 관리 화면 주소 1개\(adsense\)를 뺐어요/), '예전에 블로그로 잘못 들어간 애드센스 주소는 빼고, 번호는 살려 저장'); }
   app.report.s.seeded = false; app.report.s.items = []; await app.seedReport();
   ok(has(MAIN, /📊 보고서를 준비했어요 → 📊종합/) && has(MAIN, /📋 \*\*블로그·유튜브 연결\*\* — 10개 중 ✅ 10/), '처음 켤 때 보고서 준비 + 블로그·유튜브 10개 미리 연결');
   ok(app.report.s.items.filter(i => i.feed.includes('UCabcdefghijklmnopqrstuv')).length === 1, '같은 채널은 이름이 달라도 한 번만');

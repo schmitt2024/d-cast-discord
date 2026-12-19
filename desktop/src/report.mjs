@@ -140,6 +140,7 @@ export class Report {
         } catch {}
       }
       r.access = 'open';
+      if (item.kind === 'blog' && this.s.adsense) r.ads = await this.adsCheck(item);
       this.cache[item.name] = r;
       return r;
     } catch (e) {
@@ -148,6 +149,24 @@ export class Report {
       this.cache[item.name] = r;
       return r;
     }
+  }
+
+  /** 애드센스: 블로그의 공개 ads.txt 와 첫 화면 광고 코드에 사장님 게시자 번호가 있는지 (로그인 없이, 6시간에 한 번) */
+  async adsCheck(item) {
+    const pub = String(this.s.adsense || '').replace(/^ca-/, ''), num = pub.replace(/^pub-/, '');
+    const prev = this.cache[item.name]?.ads;
+    if (prev && prev.pub === pub && Date.now() - prev.at < 6 * 3600000) return prev;
+    let origin; try { origin = new URL(item.home || item.url).origin; } catch { return null; }
+    const has = async u => { try { return (await this.fetchText(u)).includes(num); } catch { return false; } };
+    const [txt, code] = [await has(origin + '/ads.txt'), await has(origin + '/')];
+    return { pub, txt, code, at: Date.now() };
+  }
+
+  adsLine(r) {
+    if (!r?.ads) return '';
+    const { txt, code } = r.ads;
+    return txt && code ? '💰 애드센스: ✅ 연결됨 (ads.txt ✅ · 광고 코드 ✅)'
+      : `💰 애드센스: ⚠️ ${[!txt && 'ads.txt에 내 번호 없음', !code && '첫 화면에 광고 코드 없음'].filter(Boolean).join(' · ')}`;
   }
 
   /** 전부 읽고, 새로 올라온 글·영상 목록을 돌려준다 */
@@ -182,6 +201,7 @@ export class Report {
       const month = r.posts.filter(p => now - p.date <= 30 * DAY);
       const gap = month.length > 1 ? (month[0].date - month.at(-1).date) / DAY / (month.length - 1) : null;
       out.push(`　📈 진행: 최근 30일 ${month.length}편${gap != null ? ` · 평균 ${gap < 1 ? '하루 ' + Math.round(1 / gap) + '편' : Math.round(gap) + '일에 1편'}` : ''}${age > 7 * DAY && last ? ` · ⚠️ ${Math.floor(age / DAY)}일째 쉬는 중` : ''}`);
+      if (r.ads) out.push('　' + this.adsLine(r));
       if (r.comments) {
         const c7 = r.comments.filter(p => now - p.date <= 7 * DAY);
         const lc = r.comments[0];
@@ -200,7 +220,12 @@ export class Report {
     if (S.kind === 'blog' && list.length) {
       const acc = list.map(i => this.cache[i.name]?.access);
       const op = list.filter((_, k) => acc[k] === 'open').map(i => i.name), pr = list.filter((_, k) => acc[k] === 'private').map(i => i.name);
-      out.push(`🔓 공개 ${op.length}개${op.length ? ': ' + op.join(', ') : ''}`, `🔒 비공개 ${pr.length}개${pr.length ? ': ' + pr.join(', ') : ''}`, '');
+      out.push(`🔓 공개 ${op.length}개${op.length ? ': ' + op.join(', ') : ''}`, `🔒 비공개 ${pr.length}개${pr.length ? ': ' + pr.join(', ') : ''}`);
+      if (this.s.adsense) {
+        const ads = list.map(i => this.cache[i.name]?.ads), ok = list.filter((_, k) => ads[k]?.txt && ads[k]?.code).map(i => i.name), no = list.filter((_, k) => ads[k] && !(ads[k].txt && ads[k].code)).map(i => i.name);
+        out.push(`💰 애드센스 연결 ${ok.length}개${ok.length ? ': ' + ok.join(', ') : ''}${no.length ? ` · ⚠️ 확인 필요 ${no.length}개: ${no.join(', ')}` : ''}`);
+      }
+      out.push('');
     }
     out.push(...(list.length ? list.map(i => this.line(i, now, true).replace(/\n|$/, m => (links[i.name] ? ` → <#${links[i.name]}>` : '') + m)) : [`　아직 없음 → 지휘실에 \`${S.title} ${S.example}\` 처럼 쓰면 붙어요`]));
     out.push('', MANUAL.has(S.kind)

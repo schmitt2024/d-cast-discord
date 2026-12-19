@@ -15,6 +15,9 @@ export function makeFetch(state = { more: false }) {
   return async url => {
     if (url.includes('dream-ledger.blogspot.com/feeds/comments/default')) return comments;
     if (url.includes('secret.endic-shu.com')) throw new Error('HTTP 401 (비공개 — 로그인 필요)');
+    if (url === 'https://dream-ledger.blogspot.com/ads.txt') return 'google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0';
+    if (url === 'https://dream-ledger.blogspot.com/') return `<html><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1234567890123456"></script></html>`;
+    if (/\/ads\.txt$/.test(url)) throw new Error('HTTP 404');
     if (url.includes('dream-ledger.blogspot.com/feeds/posts/default')) return blogger(state.more ? newEntry : '');
     if (/(blogspot|endic-shu)\.com\/feeds\/posts\/default/.test(url)) return blogger('');
     if (url.includes('blogspot.com/')) return `<html><link rel="alternate" type="application/atom+xml" href="${new URL(url).origin}/feeds/posts/default"></html>`;
