@@ -92,11 +92,12 @@ export class Report {
 
   async add(kind, name, url) {
     const r = await resolveFeed(kind, url, this.fetchText);
-    const old = this.find(name);
+    const old = this.find(name) || this.s.items.find(i => i.feed === r.feed);
     const item = { kind, name, url, feed: r.feed, home: r.home, seen: [] };
     if (old) Object.assign(old, item); else this.s.items.push(item);
-    const fresh = await this.read(this.find(name));
-    this.find(name).seen = fresh.posts.slice(0, 50).map(p => p.id); // 처음엔 '새 글' 알림 없이 기준만 잡는다
+    const it = old || this.find(name);
+    const fresh = await this.read(it);
+    it.seen = fresh.posts.slice(0, 50).map(p => p.id); // 처음엔 '새 글' 알림 없이 기준만 잡는다
     return fresh;
   }
 

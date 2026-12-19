@@ -119,7 +119,7 @@ fs.writeFileSync(cfgPath, '\uFEFF' + JSON.stringify({
 }));
 
 const feedState = { more: false };
-const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState) });
+const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true });
 const waitFor = async (fn, ms, what) => { const until = Date.now() + ms; while (Date.now() < until) { if (fn()) return true; await sleep(250); } console.log('  (기다림 끝:', what, ')'); return false; };
 const has = (ch, re) => posted.some(p => p.ch === ch && re.test(p.text));
 try {
@@ -192,6 +192,12 @@ try {
   ok(has(REPORT, /🆕 📝 새 글 · \*\*꿈의 세상\*\*\n「1151회 새 기록」/), '새 글이 올라오면 보고창에 알림');
   ok(/📊 \*\*블로그·유튜브 보고창/.test((msgs[REPORT] || []).at(-1)?.content || ''), '현황판은 늘 맨 아래');
   ok((msgs[REPORT] || []).filter(x => /📊 \*\*블로그·유튜브 보고창/.test(x.content)).length === 1, '현황판은 하나만');
+  userSays(MAIN, '유트브\n@climbloom2');
+  ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!유튜브 climbloom2 @climbloom2`/) && has(MAIN, /▶️ 보고창에 연결했어요: .*climbloom2/), 15000, 'natural'), '! 없이 「유튜브 @채널」만 써도 알아듣고 연결');
+  ok(!has(MAIN, /클로드 답\(일반\)[\s\S]*climbloom2/), '그 말은 AI에게 질문으로 안 넘어감');
+  app.report.s.seeded = false; await app.seedReport();
+  ok(has(MAIN, /📊 보고창을 준비했어요: <#\d+> — 꿈의 세상, CLIMBLOOM, Harbor Echo Horizon/), '처음 켤 때 보고창 준비 + 블로그·유튜브 미리 연결');
+  ok(app.report.s.items.filter(i => i.feed.includes('UCabcdefghijklmnopqrstuv')).length === 1, '같은 채널은 이름이 달라도 한 번만');
   userSays(MAIN, '!블로그 없는곳 https://nope.example');
   ok(await waitFor(() => has(MAIN, /⚠️ 없는곳 연결 실패: 글 목록\(RSS\)을 못 찾았어요/), 10000, 'bad'), '잘못된 주소는 실패 안내');
   ok(posted.every(p => p.pings && p.pings.parse.length === 0), '알림(멘션) 안 울림');

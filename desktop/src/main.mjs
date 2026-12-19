@@ -22,7 +22,7 @@ export function findConfig(argv = process.argv, env = process.env) {
 
 export class App {
   constructor(cfgPath, opts = {}) {
-    this.cfgPath = cfgPath;
+    this.cfgPath = cfgPath; this.opts = opts;
     this.cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, ''));
     this.statePath = opts.statePath || path.join(path.dirname(cfgPath), 'dcast-desktop.state.json');
     this.state = fs.existsSync(this.statePath) ? JSON.parse(fs.readFileSync(this.statePath, 'utf8')) : {};
@@ -264,7 +264,7 @@ export class App {
       if (!name || !url) return this.say(ch, `쓰는 법: !${kind === 'youtube' ? '유튜브 클라임블룸 https://www.youtube.com/@채널' : '블로그 꿈의 세상 https://dream-ledger.blogspot.com'}`);
       try {
         await this.report.add(kind, name, url); this.save();
-        await this.say(ch, `${kind === 'youtube' ? '▶️' : '📝'} 보고창에 연결했어요: ${this.report.line(this.report.find(name))}`);
+        await this.say(ch, `${kind === 'youtube' ? '▶️' : '📝'} 보고창에 연결했어요: ${this.report.line(this.report.find(name) || this.report.s.items.at(-1))}`);
         await this.refreshReport(true, false);
       } catch (e) { await this.say(ch, `⚠️ ${name} 연결 실패: ${e.message}`); }
       return;
@@ -363,6 +363,43 @@ export class App {
 
   async refreshBoards(repost = false) { for (const a of this.agents) if (a.panel) await this.refreshBoard(a, repost); }
 
+  /** '!' 없이 말로 한 짧은 부탁 중 D-Cast가 직접 할 일(보고창·유튜브·블로그·사용량)을 명령으로 바꾼다. 아니면 [] → AI에게 질문 */
+  understand(text) {
+    if (text.length > 200) return [];
+    const out = [];
+    const urls = text.match(/https?:\/\/\S+/g) || [];
+    const handles = (text.match(/(^|\s)@[A-Za-z0-9_.-]{3,}/g) || []).map(h => h.trim()).filter(h => !this.router.find(h.slice(1)));
+    const onlyHandles = handles.length && text.replace(/(^|\s)@[A-Za-z0-9_.-]{3,}/g, '').replace(/유튜브|유트브|youtube|채널|연결|추가|해줘|해 줘|[\s.,!?]/gi, '') === '';
+    if (/보고창/.test(text) && !urls.length && !handles.length) out.push('!보고창');
+    if (/유튜브|유트브|youtube/i.test(text) || onlyHandles) {
+      for (const h of handles) out.push(`!유튜브 ${h.slice(1)} ${h}`);
+      for (const u of urls.filter(u => /youtube\.com|youtu\.be/.test(u))) out.push(`!유튜브 ${(u.match(/@([\w.-]+)/) || [, '유튜브'])[1]} ${u}`);
+    }
+    if (/블로그|blog/i.test(text)) {
+      for (const u of urls.filter(u => !/youtube\.com|youtu\.be/.test(u))) {
+        let name = '블로그'; try { name = new URL(u).hostname.replace(/^(www|m)\./, '').split('.')[0]; } catch {}
+        out.push(`!블로그 ${name} ${u}`);
+      }
+    }
+    if (!out.length && /^(사용량|사용량\s*(보여|알려)\S*)$/.test(text.trim())) out.push('!사용량');
+    return out;
+  }
+
+  /** 처음 한 번: 보고창이 없으면 만들고, 알고 있는 블로그·유튜브를 미리 붙여 둔다 */
+  async seedReport() {
+    const R = this.report;
+    if (R.s.seeded) return;
+    R.s.seeded = true; this.save();
+    if (!R.s.channel && !(await this.makeReportChannel())) return;
+    for (const [kind, name, url] of SEED_SOURCES) {
+      if (R.find(name)) continue;
+      try { await R.add(kind, name, url); } catch (e) { log('보고창 미리 연결 실패', name, e.message); }
+    }
+    this.save();
+    await this.say(this.main, `📊 보고창을 준비했어요: <#${R.s.channel}> — ${SEED_SOURCES.map(s => s[1]).join(', ')} 연결. 나머지 블로그는 「블로그 https://주소」처럼 말만 하면 붙어요.`);
+    await this.refreshReport(true, false);
+  }
+
   status() {
     const lines = ['🖥️ D-Cast 데스크탑 (PC 크롬 중계)', `정리 담당: ${this.lead().name} · 대기 작업: ${this.pending}`];
     for (const a of this.agents) lines.push(`${dot(a)} ${a.name}: ${a.enabled ? '켜짐' : a.url ? '꺼짐' : '주소 없음'}${a.guarded ? ' (직접 부를 때만)' : ''}${a.panel ? ` · <#${a.panel}>` : ''}`);
@@ -384,6 +421,13 @@ export class App {
     }
     if (!this.owners.includes(m.userId)) return; // 주인 말만 듣는다
     if (text.startsWith('!')) return this.command(text, m.channelId);
+    const auto = m.channelId === this.main ? this.understand(text) : [];
+    if (auto.length) {
+      log('알아들음', auto.join(' / '));
+      await this.say(this.main, `🤖 알아들었어요 → ${auto.map(c => '`' + c + '`').join(' · ')}`);
+      for (const c of auto) await this.command(c, m.channelId);
+      return;
+    }
     log('받음', m.channelId === this.main ? '지휘실' : (this.panelOwner(m.channelId)?.name || '?'), text.slice(0, 60));
     this.round(text, m.channelId).catch(e => log('처리 오류', e.stack || e.message));
   }
@@ -429,6 +473,7 @@ export class App {
     await this.pollOnce(true);
     await this.say(this.main, `🖥️ D-Cast 데스크탑 시작 — 켜진 AI: ${this.agents.filter(a => a.enabled).map(a => a.name).join(', ')}\n!check 로 로그인 상태, !도움 으로 명령을 볼 수 있어요.`);
     await this.refreshBoards(true);
+    if (!this.opts?.noSeed) await this.seedReport().catch(e => log('보고창 준비 오류', e.message));
     let tick = 0, lastBoard = Date.now(), lastReport = Date.now() - 29 * 60000; // 켜고 1분 뒤 첫 보고
     while (!this.stopped) {
       await this.pollOnce();
@@ -440,6 +485,13 @@ export class App {
     if (this.fatal) throw Object.assign(new Error(this.fatal), { exitCode: 3 });
   }
 }
+
+// 사장님 블로그·유튜브 (처음 켤 때 보고창에 미리 붙임)
+const SEED_SOURCES = [
+  ['blog', '꿈의 세상', 'https://dream-ledger.blogspot.com'],
+  ['youtube', 'CLIMBLOOM', '@CLIMBLOOM'],
+  ['youtube', 'Harbor Echo Horizon', '@HarborEchoHorizon'],
+];
 
 const HELP = [
   '📖 D-Cast 데스크탑 명령',
