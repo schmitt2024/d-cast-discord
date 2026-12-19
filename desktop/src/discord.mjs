@@ -58,6 +58,14 @@ export class Discord {
     }
   }
 
+  /** 글 하나를 올리고 그 글 ID를 돌려준다 (사용량 판처럼 나중에 고치거나 지울 글) */
+  async post1(channelId, text) {
+    const r = await this.http('POST', `/channels/${channelId}/messages`, { content: String(text).slice(0, MAX), allowed_mentions: { parse: [] }, flags: 4 });
+    return r?.id || '';
+  }
+  async edit(channelId, id, text) { await this.http('PATCH', `/channels/${channelId}/messages/${id}`, { content: String(text).slice(0, MAX), allowed_mentions: { parse: [] } }); }
+  async remove(channelId, id) { await this.http('DELETE', `/channels/${channelId}/messages/${id}`); }
+
   /** 색 띠가 있는 카드. 웹후크가 있으면 AI 이름·모양으로, 없으면 봇 이름으로 */
   async card(channelId, webhook, header, body, color, username) {
     const text = String(body || '').trim() || '(빈 답)';

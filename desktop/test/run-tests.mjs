@@ -61,7 +61,7 @@ for (const [id, [kind, name, reply]] of Object.entries(SITES)) {
 const MAIN = '1000000000000000001', PANEL_P = '1000000000000000002', PANEL_G = '1000000000000000003', OWNER = '1583629213389291541';
 let seq = 1583629213389291600n;
 const msgs = { [MAIN]: [], [PANEL_P]: [], [PANEL_G]: [] };
-const posted = [];
+const posted = [], deleted = [], edits = [];
 const dsrv = http.createServer((q, res) => {
   let body = '';
   q.on('data', c => body += c);
@@ -79,7 +79,10 @@ const dsrv = http.createServer((q, res) => {
       if (!u.searchParams.get('after')) list = list.slice(-Number(u.searchParams.get('limit')));
       return res.end(JSON.stringify(list.slice().reverse()));
     }
+    const mid = (q.url.match(/messages\/(\d+)/) || [])[1];
+    if (q.method === 'DELETE') { deleted.push(mid); msgs[ch] = (msgs[ch] || []).filter(x => x.id !== mid); res.statusCode = 204; return res.end(); }
     const b = JSON.parse(body || '{}');
+    if (q.method === 'PATCH') { edits.push({ ch, id: mid, text: b.content }); return res.end(JSON.stringify({ id: mid })); }
     const text = b.content || (b.embeds || []).map(e => (e.author?.name ? e.author.name + '\n' : '') + e.description).join('\n');
     posted.push({ ch, text, pings: b.allowed_mentions });
     const id = String(seq++);
@@ -156,7 +159,7 @@ try {
   userSays(MAIN, '!full 퍼플');
   ok(await waitFor(() => posted.filter(p => p.ch === MAIN && /^퍼플 답입니다\n@그록/.test(p.text)).length > 0, 10000, 'full'), '!full 전문');
   userSays(MAIN, '!사용량');
-  ok(await waitFor(() => has(MAIN, /📊 AI 사용량[\s\S]*클로드\*\* \(유료\(추정\)\) 🟢 █*░+ \d+%[\s\S]*퍼플렉시티/), 10000, 'usage'), '!사용량 에 AI별 % 막대');
+  ok(await waitFor(() => has(MAIN, /📊 AI 사용량[\s\S]*클로드\*\* \(Max 5x\) 🟢 █*░+ \d+%[\s\S]*퍼플렉시티/), 10000, 'usage'), '!사용량 에 AI별 % 막대');
   userSays(MAIN, '!한도 퍼플 2 5');
   ok(await waitFor(() => has(MAIN, /퍼플렉시티 한도: 5시간에 2번 — 지금 \S+ █*░* \d+%/), 10000, 'quota'), '!한도 로 한도 바꾸기');
   app.usage.block('chatgpt');
@@ -164,6 +167,12 @@ try {
   ok(await waitFor(() => has(MAIN, /챗지피티: 🔴 사용 한도에 걸려 쉬는 중/), 10000, 'blocked'), '막힌 AI는 안 보내고 안내');
   userSays(MAIN, '!한도 챗지피티 풀기');
   ok(await waitFor(() => has(MAIN, /챗지피티 막힘 표시를 풀었어요/), 10000, 'unblock'), '!한도 이름 풀기');
+  ok(has(PANEL_P, /📊 실시간 사용량[\s\S]*퍼플렉시티\*\* \(/), '퍼플 채널에 실시간 사용량 판');
+  ok(has('1000000000000000004', /📊 실시간 사용량[\s\S]*뮤즈\*\* \(토큰 10억\) ∞ 무제한/), '꺼진 뮤즈 채널에도 사용량 판');
+  ok(deleted.length > 0, '답이 오면 옛 판을 지우고 새 판을 맨 아래로');
+  const lastP = (msgs[PANEL_P] || []).at(-1);
+  ok(lastP && /📊 실시간 사용량/.test(lastP.content), '퍼플 채널 맨 아래 글이 사용량 판');
+  ok(msgs[PANEL_P].filter(x => /📊 실시간 사용량/.test(x.content)).length === 1, '판은 채널마다 하나만');
   ok(posted.every(p => p.pings && p.pings.parse.length === 0), '알림(멘션) 안 울림');
   ok(JSON.parse(fs.readFileSync(path.join(dir, 'dcast-desktop.state.json'), 'utf8')).last[MAIN] > '1583629213389291600', '마지막 글 ID 저장(큰 숫자 그대로)');
 } finally {

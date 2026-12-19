@@ -2,14 +2,14 @@
 // 사이트들이 남은 양을 알려주지 않아서 요금제 기준 추정 한도를 쓴다. !한도 로 바꿀 수 있다.
 
 export const DEFAULT_QUOTA = {
-  claude: { plan: '유료(추정)', max: 40, hours: 5 },
+  claude: { plan: 'Max 5x', max: 200, hours: 5 },
   chatgpt: { plan: '무료', max: 10, hours: 5 },
-  gemini: { plan: 'Pro', max: 100, hours: 24 },
+  gemini: { plan: 'AI Plus', max: 30, hours: 24 },
   perplexity: { plan: '무료', max: 20, hours: 24 },
   grok: { plan: '무료', max: 10, hours: 2 },
   sider: { plan: '무료', max: 30, hours: 24 },
-  muse: { plan: '무제한', max: 0, hours: 24 },
-  pickle: { plan: '무제한', max: 0, hours: 24 },
+  muse: { plan: '토큰 10억', max: 0, hours: 24 },
+  pickle: { plan: '토큰 10억', max: 0, hours: 24 },
 };
 
 const H = 3600000;

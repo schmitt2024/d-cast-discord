@@ -167,12 +167,13 @@ export class App {
       await this.say(origin === this.main ? this.main : origin, `⚠️ ${a.name}: ${e.message}`);
       return;
     }
-    if (hitLimit(reply)) { this.stat(a.id, 'limit'); this.usage.block(a.id); this.save(); await this.say(origin, `⚠️ ${a.name}: 사용 한도에 걸린 것 같아요 — ${reply.slice(0, 200)}`); return; }
+    if (hitLimit(reply)) { this.stat(a.id, 'limit'); this.usage.block(a.id); this.save(); await this.say(origin, `⚠️ ${a.name}: 사용 한도에 걸린 것 같아요 — ${reply.slice(0, 200)}`); await this.refreshBoard(a, true); return; }
     this.stat(a.id, 'ok'); this.save();
     this.remember(a.name, reply);
     this.full[a.id] = reply;
     results.push([a.name, reply]);
     await this.post(a, reply, origin);
+    await this.refreshBoard(a, true);
     if (hop + 1 >= this.maxHops) return;
     const hand = this.router.handoffs(a, reply).filter(h => !h.to.guarded); // 피클 같은 'guarded'는 AI가 부를 수 없음
     await Promise.all(hand.map(h => this.task(h.to, a.name, h.text, hop + 1, origin, results)));
@@ -238,7 +239,7 @@ export class App {
       if (arg === 'reset' || arg === '초기화') {
         const a = p[2] ? this.router.find(p[2].replace('@', '')) : null;
         for (const x of a ? [a] : this.agents) this.usage.reset(x.id);
-        this.save();
+        this.save(); await this.refreshBoards();
         return this.say(ch, `사용량을 0으로 돌렸어요: ${a ? a.name : '전부'}`);
       }
       return this.say(ch, this.usageReport());
@@ -247,11 +248,11 @@ export class App {
       const a = find();
       if (!a) return this.say(ch, '쓰는 법: !한도 챗지피티 10 5 (5시간에 10번) · !한도 뮤즈 무제한 · !한도 그록 풀기');
       const v = p[2] || '';
-      if (v === '풀기' || v === 'clear') { this.usage.unblock(a.id); this.save(); return this.say(ch, `${a.name} 막힘 표시를 풀었어요.`); }
-      if (v === '무제한' || v === '0') { this.usage.setQuota(a.id, 0, 24); this.save(); return this.say(ch, `${a.name} 한도: 무제한`); }
+      if (v === '풀기' || v === 'clear') { this.usage.unblock(a.id); this.save(); await this.refreshBoard(a); return this.say(ch, `${a.name} 막힘 표시를 풀었어요.`); }
+      if (v === '무제한' || v === '0') { this.usage.setQuota(a.id, 0, 24); this.save(); await this.refreshBoard(a); return this.say(ch, `${a.name} 한도: 무제한`); }
       const max = parseInt(v, 10), hours = parseInt(p[3] || '24', 10);
       if (!(max > 0) || !(hours > 0)) { const q = this.usage.quota(a.id); return this.say(ch, `${a.name} 지금 한도: ${q.max ? `${windowText(q.hours)}에 ${q.max}번` : '무제한'} (${q.plan})\n바꾸기: !한도 ${a.aliases[0]} 횟수 시간`); }
-      this.usage.setQuota(a.id, max, hours); this.save();
+      this.usage.setQuota(a.id, max, hours); this.save(); await this.refreshBoard(a);
       return this.say(ch, `${a.name} 한도: ${windowText(hours)}에 ${max}번 — 지금 ${bar(this.usage.percent(a.id))}`);
     }
     if (cmd === 'help' || cmd === '도움') return this.say(ch, HELP);
@@ -262,23 +263,47 @@ export class App {
     const lines = ['📊 AI 사용량 (0~100%, 추정)'];
     for (const a of this.agents) {
       if (!a.enabled && !this.usage.used(a.id, now)) continue;
-      const q = this.usage.quota(a.id);
-      const p = this.usage.percent(a.id, now);
-      const used = this.usage.used(a.id, now);
-      const until = this.usage.blockedUntil(a.id, now);
-      let tail;
-      if (until) tail = `막힘 · 약 ${hoursText(until - now)} 뒤 풀림`;
-      else if (!q.max) tail = `최근 하루 ${used}번`;
-      else {
-        const first = this.usage.oldestInWindow(a.id, now);
-        tail = `${used}/${q.max}번 · ${windowText(q.hours)} 기준` + (used && first ? ` · 하나씩 풀리기 시작: ${hoursText(first + q.hours * 3600000 - now)} 뒤` : '');
-      }
-      lines.push(`${dot(a)} **${a.name}** (${q.plan}) ${bar(p)}\n　${tail}${a.enabled ? '' : ' · 꺼짐'}`);
+      lines.push(this.usageLine(a, now));
     }
     lines.push('※ 사이트가 남은 양을 알려주지 않아서, D-Cast로 보낸 횟수를 요금제 기준 한도로 나눈 어림값이에요. 웹에서 직접 쓴 건 안 세요.');
     lines.push('한도 바꾸기: `!한도 이름 횟수 시간` · 막힘 풀기: `!한도 이름 풀기`');
     return lines.join('\n');
   }
+
+
+  usageLine(a, now = Date.now()) {
+    const q = this.usage.quota(a.id);
+    const p = this.usage.percent(a.id, now);
+    const used = this.usage.used(a.id, now);
+    const until = this.usage.blockedUntil(a.id, now);
+    let tail;
+    if (until) tail = `막힘 · 약 ${hoursText(until - now)} 뒤 풀림`;
+    else if (!q.max) tail = `최근 하루 ${used}번`;
+    else {
+      const first = this.usage.oldestInWindow(a.id, now);
+      tail = `${used}/${q.max}번 · ${windowText(q.hours)} 기준` + (used && first ? ` · 하나씩 풀리기 시작: ${hoursText(first + q.hours * 3600000 - now)} 뒤` : '');
+    }
+    return `${dot(a)} **${a.name}** (${q.plan}) ${bar(p)}\n　${tail}${a.enabled ? '' : ' · 꺼짐'}`;
+  }
+
+  /** AI 채널(패널) 맨 아래에 그 AI 사용량 판을 띄워 둔다. repost면 지우고 새로 올려 맨 아래로, 아니면 그 자리에서 고친다 */
+  async refreshBoard(a, repost = false) {
+    if (!a?.panel) return;
+    const boards = (this.state.boards ||= {});
+    const t = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const note = a.guarded && !a.enabled ? '\n　(디스코드에 직접 연결돼 있어서 D-Cast가 횟수를 세지 못해요)' : '';
+    const text = `📊 실시간 사용량 · ${t} 기준\n${this.usageLine(a)}${note}`;
+    const b = boards[a.id] || {};
+    try {
+      if (b.id && b.ch === a.panel && !repost) {
+        try { await this.dc.edit(a.panel, b.id, text); return; } catch (e) { if (e.status !== 404) throw e; }
+      } else if (b.id && b.ch) await this.dc.remove(b.ch, b.id).catch(() => {});
+      boards[a.id] = { ch: a.panel, id: await this.dc.post1(a.panel, text) };
+      this.save();
+    } catch (e) { log('사용량 판 실패', a.name, e.message); }
+  }
+
+  async refreshBoards(repost = false) { for (const a of this.agents) if (a.panel) await this.refreshBoard(a, repost); }
 
   status() {
     const lines = ['🖥️ D-Cast 데스크탑 (PC 크롬 중계)', `정리 담당: ${this.lead().name} · 대기 작업: ${this.pending}`];
@@ -345,10 +370,12 @@ export class App {
     await this.connect();
     await this.pollOnce(true);
     await this.say(this.main, `🖥️ D-Cast 데스크탑 시작 — 켜진 AI: ${this.agents.filter(a => a.enabled).map(a => a.name).join(', ')}\n!check 로 로그인 상태, !도움 으로 명령을 볼 수 있어요.`);
-    let tick = 0;
+    await this.refreshBoards(true);
+    let tick = 0, lastBoard = Date.now();
     while (!this.stopped) {
       await this.pollOnce();
       if (tick++ % 15 === 0) await this.runSchedule().catch(e => log('일정 오류', e.message));
+      if (Date.now() - lastBoard > 5 * 60000) { lastBoard = Date.now(); await this.refreshBoards(); }
       await sleep(this.pollMs);
     }
     if (this.fatal) throw Object.assign(new Error(this.fatal), { exitCode: 3 });
