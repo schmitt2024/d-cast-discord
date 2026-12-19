@@ -121,7 +121,16 @@ export class App {
   }
 
   // ---------- 디스코드로 올리기 ----------
-  async say(ch, text) { try { await this.dc.send(ch, text); } catch (e) { log('보내기 실패', e.message); } }
+  async say(ch, text) {
+    if (this.hold && ch === this.main) { this.hold.push(String(text)); return; } // 묶어서 한 글로 올리는 중
+    try { await this.dc.send(ch, text); } catch (e) { log('보내기 실패', e.message); }
+  }
+  /** 그동안 모은 지휘실 알림을 한 글로 올린다 */
+  async flush(title = '') {
+    const h = this.hold; this.hold = null;
+    const body = [title, ...(h || [])].filter(Boolean);
+    if (body.length) await this.say(this.main, body.join('\n\n━━━━━━━━\n\n'));
+  }
 
   webhookFor(ch) {
     if (ch === this.main) return this.cfg.webhookUrl;
@@ -138,9 +147,10 @@ export class App {
   }
 
   /** 리더 답·패널 없는 AI 답은 지휘실에 그대로, 패널 있는 AI 답은 패널에 전문 + 지휘실에 한 줄 */
-  async post(a, reply, origin) {
+  async post(a, reply, origin, quiet = false) {
     const lim = 700;
     if (origin && origin !== this.main) { await this.card(origin, a, reply); return; }
+    if (quiet) { if (a.panel) await this.card(a.panel, a, reply); return; } // 지휘실에는 마지막에 하나로 묶어서
     if (a.id === this.lead().id || !a.panel) {
       const short = brief(reply, 1500);
       await this.card(this.main, a, short + (short.length < reply.length ? `\n\n▶ 전문: \`!full ${a.aliases[0]}\`` : ''));
@@ -148,6 +158,13 @@ export class App {
     }
     await this.card(a.panel, a, reply);
     await this.say(this.main, `${dot(a)} ${a.name} → <#${a.panel}>\n${brief(reply, lim)}`);
+  }
+
+  restOnce() {
+    if (this.state.rest4) return;
+    this.state.rest4 = 1;
+    for (const id of ['chatgpt', 'gemini', 'grok', 'perplexity']) { this.state.off[id] = true; const a = this.router.find(id); if (a) a.enabled = false; }
+    this.save();
   }
 
   // ---------- 일 처리 ----------
@@ -158,22 +175,38 @@ export class App {
     const targets = owner ? (owner.enabled ? [owner] : []) : this.router.targetsForUser(text);
     if (!targets.length) { await this.say(origin, '지금 켜진 AI가 없어요. `!on 이름` 으로 켜 주세요.'); return; }
     const results = [];
-    const tasks = targets.map(a => this.task(a, '사용자', text, 0, origin, results));
+    const quiet = !owner; // 지휘실에서 시킨 일: AI마다 따로 올리지 않고 끝에 한 글로
+    if (quiet) this.hold = this.hold || [];
+    const tasks = targets.map(a => this.task(a, '사용자', text, 0, origin, results, quiet));
     await Promise.all(tasks);
-    const who = new Set(results.map(r => r[0]));
-    if (!owner && who.size >= 2 && this.lead().enabled) {
-      const lead = this.lead();
+    if (!quiet) return;
+    const errs = this.hold || []; this.hold = null;
+    const who = [...new Set(results.map(r => r[0]))];
+    const agentOf = n => this.agents.find(a => a.name === n);
+    const where = who.map(n => agentOf(n)).filter(a => a?.panel).map(a => `${a.name} <#${a.panel}>`);
+    const foot = (where.length ? `\n\n📎 각 AI 원문: ${where.join(' · ')}` : '') + (errs.length ? `\n\n${errs.join('\n')}` : '');
+    if (who.length === 1) {
+      const [n, body] = results.find(r => r[0] === who[0]);
+      const a = agentOf(n), short = brief(body, 1500);
+      await this.card(this.main, a, short + (short.length < body.length ? `\n\n▶ 전문: \`!full ${a.aliases[0]}\`` : '') + foot);
+      return;
+    }
+    if (!who.length) { if (errs.length) await this.say(this.main, errs.join('\n')); return; }
+    const lead = this.lead();
+    let sum = '';
+    if (lead.enabled) {
       await this.dc.typing(this.main);
       try {
-        const sum = await this.enqueue(lead, () => this.askAgent(lead, this.router.synthPrompt(lead, text, results)));
+        sum = await this.enqueue(lead, () => this.askAgent(lead, this.router.synthPrompt(lead, text, results)));
         this.remember(lead.name + '(정리)', sum);
         this.full[lead.id + ':정리'] = sum;
-        await this.card(this.main, lead, sum, '📋 정리');
-      } catch (e) { await this.say(this.main, `📋 정리 실패: ${e.message}`); }
+      } catch (e) { log('정리 실패', e.message); }
     }
+    if (!sum) sum = results.map(([n, b]) => `**${n}**\n${brief(b, Math.floor(1400 / results.length))}`).join('\n\n');
+    await this.card(this.main, lead, sum + foot, `📋 통합 정리 (${who.join('·')})`);
   }
 
-  async task(a, fromName, request, hop, origin, results) {
+  async task(a, fromName, request, hop, origin, results, quiet = false) {
     const prompt = this.router.prompt(a, fromName, request, this.recent.slice(0, -1));
     await this.dc.typing(origin === this.main && a.panel ? a.panel : origin);
     let reply;
@@ -189,11 +222,11 @@ export class App {
     this.remember(a.name, reply);
     this.full[a.id] = reply;
     results.push([a.name, reply]);
-    await this.post(a, reply, origin);
+    await this.post(a, reply, origin, quiet);
     await this.refreshBoard(a, true);
     if (hop + 1 >= this.maxHops) return;
     const hand = this.router.handoffs(a, reply).filter(h => !h.to.guarded); // 피클 같은 'guarded'는 AI가 부를 수 없음
-    await Promise.all(hand.map(h => this.task(h.to, a.name, h.text, hop + 1, origin, results)));
+    await Promise.all(hand.map(h => this.task(h.to, a.name, h.text, hop + 1, origin, results, quiet)));
   }
 
   // ---------- 명령 ----------
@@ -700,9 +733,11 @@ export class App {
     if (!this.cfg.hubToken || /REPLACE/.test(this.cfg.hubToken)) throw Object.assign(new Error('설정 파일에 봇 토큰(hubToken)이 없어요'), { exitCode: 3 });
     await this.connect();
     await this.pollOnce(true);
-    await this.say(this.main, `🖥️ D-Cast 데스크탑 시작 — 켜진 AI: ${this.agents.filter(a => a.enabled).map(a => a.name).join(', ')}\n!check 로 로그인 상태, !도움 으로 명령을 볼 수 있어요.`);
-    await this.refreshBoards(true);
+    if (!this.opts?.keepAgents) this.restOnce();
+    this.hold = [];
     if (!this.opts?.noSeed) await this.seedReport().catch(e => log('보고창 준비 오류', e.message));
+    await this.flush(`🖥️ D-Cast 데스크탑 시작 — 켜진 AI: ${this.agents.filter(a => a.enabled).map(a => a.name).join(', ')}\n!check 로 로그인 상태, !도움 으로 명령을 볼 수 있어요.`);
+    await this.refreshBoards(true);
     let tick = 0, lastBoard = Date.now(), lastReport = Date.now() - 29 * 60000; // 켜고 1분 뒤 첫 보고
     while (!this.stopped) {
       await this.pollOnce();

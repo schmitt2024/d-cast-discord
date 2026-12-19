@@ -121,13 +121,16 @@ fs.writeFileSync(cfgPath, '\uFEFF' + JSON.stringify({
 }));
 
 const feedState = { more: false };
-const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true, noDirection: true });
+const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true, noDirection: true, keepAgents: true });
 const waitFor = async (fn, ms, what) => { const until = Date.now() + ms; while (Date.now() < until) { if (fn()) return true; await sleep(250); } console.log('  (기다림 끝:', what, ')'); return false; };
 const has = (ch, re) => posted.some(p => p.ch === ch && re.test(p.text));
 try {
   const run = app.run();
   run.catch(e => { console.log('run 오류', e); fails++; });
   ok(await waitFor(() => has(MAIN, /데스크탑 시작/), 30000, '시작'), '시작 알림');
+  { const st = app.state, keep = { ...st.off }, r = st.rest4; delete st.rest4; app.restOnce();
+    ok(['chatgpt', 'gemini', 'grok', 'perplexity'].every(id => st.off[id] && !app.router.find(id).enabled) && app.router.find('claude').enabled, '한 번만: 챗지피티·제미나이·그록·퍼플렉시티 끄기 (클로드는 그대로)');
+    st.off = keep; st.rest4 = r; for (const a of app.agents) if (['chatgpt', 'gemini', 'grok', 'perplexity'].includes(a.id)) a.enabled = true; }
   ok(app.agents.find(a => a.id === 'muse').enabled === false, '주소 없는 뮤즈는 꺼짐');
   ok(!has(MAIN, /옛날 글/), '옛날 글은 처리 안 함');
   // 일정은 첫 확인 때 바로 (00:00이 30분 넘게 지났으면 건너뜀)
@@ -142,10 +145,10 @@ try {
   userSays(MAIN, '남이 쓴 글', '42');
   userSays(MAIN, '@퍼플렉시티 @제미나이 오늘 이슈');
   ok(await waitFor(() => has(PANEL_P, /퍼플 답입니다/), 40000, '퍼플'), '퍼플 답은 퍼플 패널에 전문');
-  ok(await waitFor(() => has(MAIN, /퍼플렉시티 → <#/), 5000, '포인터'), '지휘실엔 한 줄 안내');
-  ok(await waitFor(() => has(MAIN, /제미나이 화면비교 답/), 40000, '제미나이') && !has(MAIN, /제미나이\n\[엔디캐스트/), '답 칸 선택자 없어도 화면 비교로 답만 가져옴');
+  ok(await waitFor(() => /제미나이 화면비교 답/.test(app.full.gemini || ''), 40000, '제미나이') && !/\[엔디캐스트/.test(app.full.gemini), '답 칸 선택자 없어도 화면 비교로 답만 가져옴');
   ok(await waitFor(() => has(PANEL_G, /그록 답/), 40000, '그록'), '퍼플이 @그록 넘김 → 그록 패널');
   ok(await waitFor(() => has(MAIN, /정리본/), 60000, '정리'), '2명 이상이면 클로드가 정리');
+  ok(has(MAIN, /📋 통합 정리 \([^)]*퍼플렉시티[^)]*\)[\s\S]*정리본[\s\S]*📎 각 AI 원문: .*퍼플렉시티 <#/) && !has(MAIN, /퍼플렉시티 → <#|제미나이 화면비교 답|그록 답/), '지휘실엔 AI마다 따로 안 올리고 통합 정리 글 하나만');
   ok(!posted.some(p => /남이 쓴 글/.test(p.text)), '주인 아닌 사람 글 무시');
 
   const before = posted.length;
