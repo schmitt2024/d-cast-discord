@@ -297,6 +297,16 @@ export class App {
       const lines = blogs.map(i => { const r = R.cache[i.name]; return r?.access === 'private' ? `🔒 **${i.name}** — 비공개라 확인 못 함` : r?.ads ? `${r.ads.txt && r.ads.code ? '✅' : '⚠️'} **${i.name}** — ${R.adsLine(r).replace(/^💰 애드센스: /, '')}` : `⏳ **${i.name}** — 못 읽음`; });
       return this.say(ch, `💰 **애드센스 연결 확인** — 블로그 ${blogs.length}개\n${lines.join('\n')}${lines.some(l => l.startsWith('⚠️')) ? '\n\n⚠️ 표시는 블로그 설정 → 수익 창출에서 ads.txt 사용과 애드센스 연결을 켜면 대개 해결돼요.' : ''}`);
     }
+    if (cmd === '작성' || cmd === '담당') {
+      const R = this.report, who = p[1], name = p.slice(2).join(' ');
+      const it = R.find(name) || R.s.items.find(i => i.name.toLowerCase() === name.toLowerCase());
+      if (!who || !it) return this.say(ch, '쓰는 법: !작성 피클 journey (그 블로그·채널을 쓰는 AI 표시) — 블로그가 아직 없으면 주소를 먼저 붙여 넣어 주세요');
+      const ai = this.router.find(who);
+      it.writer = ai ? ai.name : who; this.save();
+      await this.say(ch, `✍️ **${it.name}**는 ${it.writer} 담당으로 표시했어요. 이제 **${this.report.title(it)}**로 보여요.${ai?.guarded ? ` (${ai.name}은 지금처럼 사장님이 직접 부를 때만 움직여요)` : ''}`);
+      await this.refreshReport(true, false);
+      return;
+    }
     if (cmd === '관리주소') return this.say(ch, `🔐 ${p[1] || '그 주소'}는 로그인해야 열리는 관리 화면이라 블로그로 넣지 않았어요. D-Cast는 관리 화면에 들어가지 않아요. 블로그를 넣으려면 블로그 첫 화면 주소를 붙여 넣어 주세요.`);
     if (cmd === '방향' || cmd === 'direction') {
       const name = p.slice(1).join(' ').trim();
@@ -401,7 +411,7 @@ export class App {
   makeReportChannel() { return this.makeReportChannels(); }
 
   /** 개별 창 이름: 블로그는 🔓/🔒 + 이름, 나머지는 이름만 (분류가 이미 블로그·유튜브·인스타·스레드를 알려 준다) */
-  itemLabel(it) { return `${this.report.lock(it)}${chanName(it.name)}`; }
+  itemLabel(it) { return `${this.report.lock(it)}${chanName(it.name)}${it.writer ? `（${it.writer}）` : ''}`; } // 디스코드 창 이름은 반각 괄호를 지워서 전각 괄호를 쓴다
   itemParent(it) { const R = this.report.s; return R.cats?.[it.kind] || R.category; }
 
   /** 블로그·유튜브·인스타·스레드는 하나마다 개별 창을 그 분류 안에 만든다 (없는 것만) */
@@ -516,14 +526,26 @@ export class App {
 
   /** '!' 없이 말로 한 부탁 중 D-Cast가 직접 할 일(보고창·유튜브·블로그·사용량)을 명령으로 바꾼다. 아니면 [] → AI에게 질문 */
   understand(text) {
-    const urls = [...new Set((text.match(/https?:\/\/[^\s<>]+/g) || []).map(u => u.replace(/[),.]+$/, '')))];
+    const urls = [...new Set((text.match(/https?:\/\/[!-;=?-~]+/g) || []).map(u => u.replace(/[),.]+$/, '')))];
     const handles = [...new Set((text.match(/(^|\s)@[A-Za-z0-9_.-]{3,}/g) || []).map(h => h.trim()).filter(h => !this.router.find(h.slice(1))))];
     if (!urls.length && !handles.length && text.length > 200) return [];
     // 주소·@채널·흔한 부탁 말을 빼고 남는 게 거의 없으면 "등록해 달라"는 뜻으로 본다
-    const rest = text.replace(/https?:\/\/[^\s<>]+/g, '').replace(/(^|\s)@[A-Za-z0-9_.-]{3,}/g, '')
+    const rest = text.replace(/https?:\/\/[!-;=?-~]+/g, '').replace(/(^|\s)@[A-Za-z0-9_.-]{3,}/g, '')
       .replace(/블로그|유튜브|유트브|youtube|blog|인스타그램|인스타|instagram|스레드|쓰레드|threads|채널|계정|아이디|주소|링크|연결|추가|등록|넣어|붙여|체크|확인|정리|보고창|보고서|보고|해줘|해 줘|해주세요|줘|좀|이거|여기|전부|다|들|[\s.,!?~:;·\-]/gi, '');
     const plain = rest.length <= 6;
     const tubeWord = /유튜브|유트브|youtube/i.test(text), instaWord = /인스타|instagram/i.test(text), threadWord = /스레드|쓰레드|threads/i.test(text);
+    // "○○는 피클이 작성해" → 그 블로그·채널의 담당 AI 표시
+    if (/작성|담당|쓴다|써|씀|운영/.test(text)) {
+      const ai = this.agents.find(a => [a.name, ...(a.aliases || [])].some(n => new RegExp(`${n}(?:이|가|을|를|은|는|으로|로|에게)?\\s*(?:작성|담당|쓴다|써|씀|운영)`, 'i').test(text)));
+      if (ai) {
+        const R = this.report;
+        const hostKey = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+        const it = urls.map(hostKey).filter(Boolean).map(h => R.s.items.find(i => [i.url, i.home].some(x => x && hostKey(/^https?:/.test(x) ? x : 'https://' + x) === h))).find(Boolean)
+          || R.s.items.find(i => text.includes(i.name));
+        if (it) return [`!작성 ${ai.name} ${it.name}`];
+        if (urls[0]) return [`!블로그 ${blogName(urls[0])} ${urls[0]}`, `!작성 ${ai.name} ${blogName(urls[0])}`];
+      }
+    }
     const out = [];
     const isTube = u => /youtube\.com|youtu\.be/.test(u), isInsta = u => /instagram\.com/.test(u), isThread = u => /threads\.(net|com)/.test(u);
     const idOf = u => (u.match(/(?:instagram\.com|threads\.(?:net|com))\/@?([A-Za-z0-9_.]+)/) || [, '계정'])[1];
@@ -575,6 +597,8 @@ export class App {
     if (ok.length) await this.refreshReport(true, false);
   }
 
+  seedWriters() { for (const [n, w] of Object.entries(SEED_WRITERS)) { const it = this.report.find(n); if (it && !it.writer) it.writer = w; } this.save(); }
+
   /** 처음 한 번: 보고창이 없으면 만들고, 알고 있는 블로그·유튜브를 미리 붙여 둔다 */
   async seedReport() {
     const R = this.report;
@@ -589,6 +613,7 @@ export class App {
       if (ver < 5) await this.say(this.main, `📂 보고서를 📝블로그 · ▶️유튜브 · 📸인스타 · 🧵스레드 분류로 나눴어요. 각 분류 안에 하나마다 창이 있어요 → ${this.reportLinks()}`);
       const more = SEED_SOURCES.filter(([, name]) => !R.find(name)).map(([kind, name, url]) => `!${kind === 'youtube' ? '유튜브' : '블로그'} ${name} ${url}`);
       if (more.length) await this.addMany(more, this.main, '블로그 주소 자동 연결');
+      this.seedWriters();
       await this.refreshReport(true, true);
       return;
     }
@@ -596,6 +621,7 @@ export class App {
     const all = SEED_SOURCES.filter(([, name]) => !R.find(name)).map(([kind, name, url]) => `!${kind === 'youtube' ? '유튜브' : '블로그'} ${name} ${url}`);
     if (all.length) await this.addMany(all, this.main, '블로그·유튜브 연결');
     else await this.refreshReport(true, false);
+    this.seedWriters();
   }
 
   status() {
@@ -702,7 +728,9 @@ const SEED_SOURCES = [
   ['blog', 'journey', 'https://journey.endic-shu.com/'],
   ['blog', 'endic-shu', 'https://www.endic-shu.com/'],
 ];
-const SEED_VERSION = 6;
+const SEED_VERSION = 7;
+/** 처음부터 담당 AI가 정해진 블로그 */
+const SEED_WRITERS = { journey: '피클' };
 const ITEM_KINDS = new Set(['blog', 'youtube', 'insta', 'threads']);
 /** 창 이름으로 쓸 한글 이름 (영어 이름은 디스코드가 소문자로 바꿔서 알아보기 어렵다) */
 const CHAN_ALIAS = { harborechohorizon: '하보에코호라이즌', climbloom: '클라임블룸' };

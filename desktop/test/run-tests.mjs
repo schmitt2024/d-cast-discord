@@ -235,6 +235,9 @@ try {
   ok(has(BLOG, /💰 애드센스 연결 1개: 꿈의 세상 · ⚠️ 확인 필요/) && has(own('꿈의 세상'), /💰 애드센스: ✅ 연결됨/), '블로그 현황판과 블로그 창에 💰 애드센스 표시');
   userSays(MAIN, 'https://search.google.com/search-console?resource_id=x');
   ok(await waitFor(() => has(MAIN, /🔐 search\.google\.com는 로그인해야 열리는 관리 화면이라 블로그로 넣지 않았어요/), 10000, 'admin url'), '서치 콘솔 같은 관리 화면 주소도 블로그로 안 넣음');
+  userSays(MAIN, 'https://journey.endic-shu.com/이거는 피클을 작성해');
+  ok(await waitFor(() => has(MAIN, /`!작성 피클 journey`/) && has(MAIN, /✍️ \*\*journey\*\*는 피클 담당으로 표시했어요/), 10000, 'writer'), '「주소+이거는 피클이 작성해」(주소에 한글이 붙어도) → journey 담당 피클 표시');
+  ok(app.report.find('journey')?.writer === '피클' && !app.report.find('journey.endic-shu.com이거는') && await waitFor(() => has(own('journey'), /\*\*journey \(피클\)\*\* 현황판/) && made.concat(patched).some(x => /journey（피클）$/.test(x.name || '')), 10000, 'writer chan'), 'journey 창 이름·현황판이 「journey (피클)」');
   userSays(MAIN, '블로그 현황 체크해줘');
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!보고창`/), 10000, 'status'), '「블로그 현황 체크해줘」→ 보고창 새로 읽기');
   app.report.s.seeded = true; await app.seedReport();

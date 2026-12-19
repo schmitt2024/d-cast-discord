@@ -182,21 +182,24 @@ export class Report {
     return news;
   }
 
+  /** 보이는 이름: 담당 AI가 있으면 「journey (피클)」 */
+  title(it) { return it.writer ? `${it.name} (${it.writer})` : it.name; }
+
   line(it, now = Date.now(), detail = false) {
-    if (MANUAL.has(it.kind)) return `🔗 **${it.name}** — ${it.home || it.url}`;
+    if (MANUAL.has(it.kind)) return `🔗 **${this.title(it)}** — ${it.home || it.url}`;
     const r = this.cache[it.name];
-    if (!r) return `⏳ **${it.name}** — 아직 안 읽음`;
-    if (r.access === 'private') return `🔒 **${it.name}** — 비공개 블로그 (로그인한 사람만 볼 수 있어서 글 목록을 못 읽어요)`;
-    if (!r.ok && !r.posts.length) return `⚠️ **${it.name}** — 못 읽음 (${r.err})`;
+    if (!r) return `⏳ **${this.title(it)}** — 아직 안 읽음`;
+    if (r.access === 'private') return `🔒 **${this.title(it)}** — 비공개 블로그 (로그인한 사람만 볼 수 있어서 글 목록을 못 읽어요)`;
+    if (!r.ok && !r.posts.length) return `⚠️ **${this.title(it)}** — 못 읽음 (${r.err})`;
     const last = r.posts[0];
     const age = last ? now - last.date : Infinity;
     const icon = !r.ok ? '⚠️' : age <= 2 * DAY ? '🟢' : age <= 7 * DAY ? '🟡' : '🔴';
     const week = r.posts.filter(p => now - p.date <= 7 * DAY).length;
     if (it.kind === 'youtube') {
       const sum = r.posts.reduce((a, p) => a + (p.views || 0), 0);
-      return `${icon} **${it.name}** — 최근 7일 영상 ${week}개 · 최근 ${r.posts.length}개 조회 합계 ${n(sum)}\n　최신: 「${last ? last.title : '없음'}」 ${last ? ago(age) + ' · 조회 ' + n(last.views) : ''}`;
+      return `${icon} **${this.title(it)}** — 최근 7일 영상 ${week}개 · 최근 ${r.posts.length}개 조회 합계 ${n(sum)}\n　최신: 「${last ? last.title : '없음'}」 ${last ? ago(age) + ' · 조회 ' + n(last.views) : ''}`;
     }
-    const out = [`${icon} **${it.name}** — ${r.total != null ? `총 ${n(r.total)}편 · ` : ''}최근 7일 ${week}편 · 마지막 글 ${last ? ago(age) : '없음'}\n　「${last ? last.title : '없음'}」`];
+    const out = [`${icon} **${this.title(it)}** — ${r.total != null ? `총 ${n(r.total)}편 · ` : ''}최근 7일 ${week}편 · 마지막 글 ${last ? ago(age) : '없음'}\n　「${last ? last.title : '없음'}」`];
     if (detail) {
       const month = r.posts.filter(p => now - p.date <= 30 * DAY);
       const gap = month.length > 1 ? (month[0].date - month.at(-1).date) / DAY / (month.length - 1) : null;
@@ -240,7 +243,7 @@ export class Report {
     const t = new Date(now).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
     const r = this.cache[it.name];
     const acc = r?.access === 'private' ? '🔒 비공개' : r?.access === 'open' ? '🔓 공개' : '';
-    const out = [`${S.icon} **${it.name}** 현황판 · ${t} 기준${S.kind === 'blog' && acc ? ` · ${acc}` : ''}`, `🔗 <${it.home || it.url}>`, '', this.line(it, now, true)];
+    const out = [`${S.icon} **${this.title(it)}** 현황판 · ${t} 기준${S.kind === 'blog' && acc ? ` · ${acc}` : ''}`, `🔗 <${it.home || it.url}>`, '', this.line(it, now, true)];
     if (r?.posts?.length) {
       out.push('', `🗂️ **최근 ${S.kind === 'youtube' ? '영상' : '글'}**`);
       for (const p of r.posts.slice(0, 5)) out.push(`• 「${p.title}」 ${ago(now - p.date)}${p.views != null ? ` · 조회 ${n(p.views)}` : ''} <${p.link}>`);
