@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Discord, bigger, validWebhook } from './discord.mjs';
 import { Router, brief, hitLimit } from './router.mjs';
 import { buildAgents, Site, color, dot } from './sites.mjs';
+import { Usage, bar, hoursText, windowText } from './usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -25,6 +26,7 @@ export class App {
     this.statePath = opts.statePath || path.join(path.dirname(cfgPath), 'dcast-desktop.state.json');
     this.state = fs.existsSync(this.statePath) ? JSON.parse(fs.readFileSync(this.statePath, 'utf8')) : {};
     this.state.last ||= {}; this.state.fired ||= {}; this.state.stats ||= {}; this.state.off ||= {}; this.state.urls ||= {};
+    this.usage = new Usage(this.state, this.cfg.quota);
     this.dc = new Discord(this.cfg.hubToken);
     this.agents = buildAgents(this.cfg);
     for (const a of this.agents) {
@@ -90,7 +92,15 @@ export class App {
   async askAgent(a, prompt) {
     const site = this.sites[a.id];
     if (!site) throw new Error('주소가 설정되지 않았어요');
-    return site.ask(prompt, fn => this.typingLock(fn));
+    const until = this.usage.blockedUntil(a.id);
+    if (until) throw new Error(`🔴 사용 한도에 걸려 쉬는 중 — 약 ${hoursText(until - Date.now())} 뒤 다시 써요 (바로 풀기: !한도 ${a.aliases[0]} 풀기)`);
+    const reply = await site.ask(prompt, fn => this.typingLock(fn));
+    const warn = this.usage.record(a.id); this.save();
+    if (warn) {
+      const q = this.usage.quota(a.id);
+      await this.say(this.main, `${dot(a)} ${a.name} 사용량 ${warn}% (최근 ${windowText(q.hours)} ${this.usage.used(a.id)}/${q.max}번, 추정) — 곧 막힐 수 있어요. 다른 AI를 섞어 써 주세요.`);
+    }
+    return reply;
   }
 
   // ---------- 디스코드로 올리기 ----------
@@ -157,7 +167,7 @@ export class App {
       await this.say(origin === this.main ? this.main : origin, `⚠️ ${a.name}: ${e.message}`);
       return;
     }
-    if (hitLimit(reply)) { this.stat(a.id, 'limit'); this.save(); await this.say(origin, `⚠️ ${a.name}: 사용 한도에 걸린 것 같아요 — ${reply.slice(0, 200)}`); return; }
+    if (hitLimit(reply)) { this.stat(a.id, 'limit'); this.usage.block(a.id); this.save(); await this.say(origin, `⚠️ ${a.name}: 사용 한도에 걸린 것 같아요 — ${reply.slice(0, 200)}`); return; }
     this.stat(a.id, 'ok'); this.save();
     this.remember(a.name, reply);
     this.full[a.id] = reply;
@@ -224,8 +234,50 @@ export class App {
       for (const a of this.agents) { const s = this.state.stats[a.id]; if (s) lines.push(`${dot(a)} ${a.name}: ${s.ok}/${s.fail}/${s.limit}`); }
       return this.say(ch, lines.length > 1 ? lines.join('\n') : '아직 기록이 없어요.');
     }
+    if (cmd === 'usage' || cmd === '사용량') {
+      if (arg === 'reset' || arg === '초기화') {
+        const a = p[2] ? this.router.find(p[2].replace('@', '')) : null;
+        for (const x of a ? [a] : this.agents) this.usage.reset(x.id);
+        this.save();
+        return this.say(ch, `사용량을 0으로 돌렸어요: ${a ? a.name : '전부'}`);
+      }
+      return this.say(ch, this.usageReport());
+    }
+    if (cmd === 'quota' || cmd === '한도') {
+      const a = find();
+      if (!a) return this.say(ch, '쓰는 법: !한도 챗지피티 10 5 (5시간에 10번) · !한도 뮤즈 무제한 · !한도 그록 풀기');
+      const v = p[2] || '';
+      if (v === '풀기' || v === 'clear') { this.usage.unblock(a.id); this.save(); return this.say(ch, `${a.name} 막힘 표시를 풀었어요.`); }
+      if (v === '무제한' || v === '0') { this.usage.setQuota(a.id, 0, 24); this.save(); return this.say(ch, `${a.name} 한도: 무제한`); }
+      const max = parseInt(v, 10), hours = parseInt(p[3] || '24', 10);
+      if (!(max > 0) || !(hours > 0)) { const q = this.usage.quota(a.id); return this.say(ch, `${a.name} 지금 한도: ${q.max ? `${windowText(q.hours)}에 ${q.max}번` : '무제한'} (${q.plan})\n바꾸기: !한도 ${a.aliases[0]} 횟수 시간`); }
+      this.usage.setQuota(a.id, max, hours); this.save();
+      return this.say(ch, `${a.name} 한도: ${windowText(hours)}에 ${max}번 — 지금 ${bar(this.usage.percent(a.id))}`);
+    }
     if (cmd === 'help' || cmd === '도움') return this.say(ch, HELP);
     return this.say(ch, this.status());
+  }
+
+  usageReport(now = Date.now()) {
+    const lines = ['📊 AI 사용량 (0~100%, 추정)'];
+    for (const a of this.agents) {
+      if (!a.enabled && !this.usage.used(a.id, now)) continue;
+      const q = this.usage.quota(a.id);
+      const p = this.usage.percent(a.id, now);
+      const used = this.usage.used(a.id, now);
+      const until = this.usage.blockedUntil(a.id, now);
+      let tail;
+      if (until) tail = `막힘 · 약 ${hoursText(until - now)} 뒤 풀림`;
+      else if (!q.max) tail = `최근 하루 ${used}번`;
+      else {
+        const first = this.usage.oldestInWindow(a.id, now);
+        tail = `${used}/${q.max}번 · ${windowText(q.hours)} 기준` + (used && first ? ` · 하나씩 풀리기 시작: ${hoursText(first + q.hours * 3600000 - now)} 뒤` : '');
+      }
+      lines.push(`${dot(a)} **${a.name}** (${q.plan}) ${bar(p)}\n　${tail}${a.enabled ? '' : ' · 꺼짐'}`);
+    }
+    lines.push('※ 사이트가 남은 양을 알려주지 않아서, D-Cast로 보낸 횟수를 요금제 기준 한도로 나눈 어림값이에요. 웹에서 직접 쓴 건 안 세요.');
+    lines.push('한도 바꾸기: `!한도 이름 횟수 시간` · 막힘 풀기: `!한도 이름 풀기`');
+    return lines.join('\n');
   }
 
   status() {
@@ -309,7 +361,8 @@ const HELP = [
   '@그록 @퍼플렉시티 … → 부른 AI들이 각자 답하고 클로드가 정리',
   '@모두 … → 켜진 AI 전부(피클 빼고)',
   '패널 채널에 쓰기 → 그 AI에게만',
-  '!status 상태 · !check 로그인 점검 · !stats 사용 기록',
+  '!status 상태 · !check 로그인 점검 · !사용량 AI별 사용량(%) · !stats 사용 기록',
+  '!한도 이름 횟수 시간 → 한도 바꾸기 (예: !한도 챗지피티 10 5) · !한도 이름 풀기',
   '!full 이름 → 그 AI의 마지막 답 전체',
   '!on 이름 / !off 이름 · !lead 이름 · !new (모두|이름) 새 대화',
   '!url 이름 https://… → 그 AI의 웹 주소 바꾸기(피클·뮤즈·클로드 프로젝트)',

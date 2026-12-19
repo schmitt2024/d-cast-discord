@@ -155,6 +155,15 @@ try {
   ok(await waitFor(() => has(MAIN, /✅ 챗지피티 — 정상/), 30000, 'check'), '!check 점검');
   userSays(MAIN, '!full 퍼플');
   ok(await waitFor(() => posted.filter(p => p.ch === MAIN && /^퍼플 답입니다\n@그록/.test(p.text)).length > 0, 10000, 'full'), '!full 전문');
+  userSays(MAIN, '!사용량');
+  ok(await waitFor(() => has(MAIN, /📊 AI 사용량[\s\S]*클로드\*\* \(유료\(추정\)\) 🟢 █*░+ \d+%[\s\S]*퍼플렉시티/), 10000, 'usage'), '!사용량 에 AI별 % 막대');
+  userSays(MAIN, '!한도 퍼플 2 5');
+  ok(await waitFor(() => has(MAIN, /퍼플렉시티 한도: 5시간에 2번 — 지금 \S+ █*░* \d+%/), 10000, 'quota'), '!한도 로 한도 바꾸기');
+  app.usage.block('chatgpt');
+  userSays(MAIN, '@챗지피티 막혔니');
+  ok(await waitFor(() => has(MAIN, /챗지피티: 🔴 사용 한도에 걸려 쉬는 중/), 10000, 'blocked'), '막힌 AI는 안 보내고 안내');
+  userSays(MAIN, '!한도 챗지피티 풀기');
+  ok(await waitFor(() => has(MAIN, /챗지피티 막힘 표시를 풀었어요/), 10000, 'unblock'), '!한도 이름 풀기');
   ok(posted.every(p => p.pings && p.pings.parse.length === 0), '알림(멘션) 안 울림');
   ok(JSON.parse(fs.readFileSync(path.join(dir, 'dcast-desktop.state.json'), 'utf8')).last[MAIN] > '1583629213389291600', '마지막 글 ID 저장(큰 숫자 그대로)');
 } finally {
