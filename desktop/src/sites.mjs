@@ -172,7 +172,8 @@ export class Site {
       else if (!this.a.sel.answer || now.count === 0) cur = diffBody(before.body, now.body, prompt);
       cur = (cur || '').trim();
       if (cur !== last) { last = cur; since = Date.now(); continue; }
-      if (cur && Date.now() - since >= this.stableMs && !(await this.busy())) return cur;
+      // '중지' 버튼이 늘 보이는 사이트도 있어서, 글이 20초 동안 그대로면 끝난 걸로 본다
+      if (cur && Date.now() - since >= this.stableMs && (Date.now() - since >= 20000 || !(await this.busy()))) return cur;
     }
     if (last) return last + '\n\n(⏱ 시간이 다 돼서 여기까지만 가져왔어요)';
     throw new Error(`${Math.round(this.timeoutMs / 1000)}초 안에 답이 안 나왔어요`);
