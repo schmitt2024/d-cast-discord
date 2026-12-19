@@ -285,9 +285,18 @@ export class App {
       } catch (e) { await this.say(ch, `⚠️ ${name} 연결 실패: ${e.message}`); }
       return;
     }
+    if (cmd === '방향' || cmd === 'direction') {
+      const name = p.slice(1).join(' ').trim();
+      if (name && !this.report.find(name)) return this.say(ch, `보고서에 「${name}」 블로그가 없어요.`);
+      await this.say(ch, `🧭 ${name || '공개 블로그 전부'} 방향을 ${this.lead().name}에게 정리 부탁했어요. 끝나면 각 블로그 창에 올라가요.`);
+      this.blogDirections(name, true).then(n => this.say(ch, `🧭 블로그 방향 ${n}개 정리 완료${n ? '' : ' (공개이고 글이 있는 블로그가 없거나, 정리 담당 AI가 쉬는 중이에요)'}`)).catch(e => log('방향 오류', e.message));
+      return;
+    }
     if (cmd === '빼기' || cmd === 'remove') {
       const name = p.slice(1).join(' ').trim();
       if (!this.report.remove(name)) return this.say(ch, `보고서에 「${name}」이(가) 없어요.`);
+      const own = this.report.s.itemChans?.[name];
+      if (own) { await this.dc.http('DELETE', `/channels/${own.channel}`).catch(() => {}); delete this.report.s.itemChans[name]; }
       this.save(); await this.refreshReport(true, false);
       return this.say(ch, `보고서에서 뺐어요: ${name}`);
     }
@@ -373,9 +382,57 @@ export class App {
   }
   makeReportChannel() { return this.makeReportChannels(); }
 
+  /** 블로그·유튜브·인스타는 하나마다 개별 창을 「📊 보고서」 분류 안에 만든다 (없는 것만) */
+  async ensureItemChannels() {
+    const R = this.report.s;
+    if (!R.category) return;
+    R.itemChans ||= {};
+    let guild = null;
+    for (const it of R.items) {
+      if (!ITEM_KINDS.has(it.kind) || R.itemChans[it.name]?.channel) continue;
+      try {
+        guild ||= (await this.dc.http('GET', `/channels/${this.main}`)).guild_id;
+        const S = SECTIONS.find(x => x.kind === it.kind);
+        const label = `${S.icon}${this.report.lock(it)}${it.name}`;
+        const c = await this.dc.http('POST', `/guilds/${guild}/channels`, { name: label, type: 0, parent_id: R.category, topic: `${it.name} 현황 · ${it.home || it.url} (D-Cast가 30분마다 자동으로 고쳐요)` });
+        R.itemChans[it.name] = { channel: c.id, board: '', label };
+        this.save();
+      } catch (e) { log('개별 창 만들기 실패', it.name, e.message); return; }
+    }
+  }
+
   reportLinks() {
     const R = this.report.s;
     return [R.channel && `📊종합 <#${R.channel}>`, ...SECTIONS.map(S => R.sections?.[S.kind]?.channel && `${S.ch} <#${R.sections[S.kind].channel}>`)].filter(Boolean).join(' · ');
+  }
+
+  /** 공개 블로그마다 최근 글 제목을 정리 담당 AI에게 보여 주고 「블로그 방향」을 그 블로그 창에 올린다 (블로그마다 7일에 한 번, 또는 부탁할 때) */
+  async blogDirections(only = '', force = false) {
+    if (this.directing) return 0;
+    this.directing = true;
+    let done = 0;
+    try {
+      const R = this.report;
+      for (const it of R.s.items) {
+        if (it.kind !== 'blog' || (only && it.name !== only)) continue;
+        const h = R.s.itemChans?.[it.name], r = R.cache[it.name];
+        if (!h?.channel || !r?.ok || r.access !== 'open' || !r.posts.length) continue;
+        if (!force && h.dirAt && Date.now() - h.dirAt < 7 * 86400000) continue;
+        const lead = this.lead();
+        if (!lead?.enabled || this.usage.blockedUntil(lead.id)) break;
+        h.dirAt = Date.now(); this.save();
+        const titles = r.posts.slice(0, 30).map(p => `- ${p.title} (${new Date(p.date).toISOString().slice(0, 10)})`).join('\n');
+        const prompt = `다음은 블로그 「${it.name}」(${it.home || it.url})의 최근 글 제목과 날짜야. 총 ${r.total ?? '?'}편, 댓글 총 ${r.commentTotal ?? '?'}개.\n${titles}\n\n이 블로그의 방향을 한국어로 짧게 정리해 줘. 형식:\n1) 지금 주제 (한 줄)\n2) 잘 되고 있는 점 2개\n3) 비어 있거나 겹치는 점 2개\n4) 다음에 쓸 글 제목 5개\n5) 앞으로 2주 방향 (두 줄)\n제목 목록만 보고 판단하고, 모르는 숫자나 사실은 지어내지 마.`;
+        try {
+          const ans = await this.enqueue(lead, () => this.askAgent(lead, prompt));
+          const day = new Date().toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
+          await this.say(h.channel, `🧭 **${it.name} 블로그 방향** · ${day} · ${lead.name} 정리\n\n${ans}`);
+          if (h.board) { await this.dc.remove(h.channel, h.board).catch(() => {}); h.board = await this.dc.post1(h.channel, R.itemBoard(it)); }
+          done++; this.save();
+        } catch (e) { h.dirAt = 0; this.save(); log('블로그 방향 실패', it.name, e.message); if (hitLimit(e.message)) break; }
+      }
+    } finally { this.directing = false; }
+    return done;
   }
 
   /** 현황판 하나를 그 창 맨 아래에 두기 (바뀐 것만 고치고, 새 글이 올라왔으면 다시 올림) */
@@ -392,20 +449,32 @@ export class App {
     if (!R.s.channel || !R.s.items.length && !repost) return;
     if (!R.s.sections && !this.triedSections) await this.makeReportChannels();
     try {
-      const secs = R.s.sections || {};
-      const chOf = k => secs[k]?.channel || R.s.channel;
+      await this.ensureItemChannels();
+      const secs = R.s.sections || {}, items = R.s.itemChans || {};
+      const chOf = (k, name) => items[name]?.channel || secs[k]?.channel || R.s.channel;
       const news = fetch ? await R.refresh() : [];
       const touched = new Set();
       for (const { item, post } of news) {
         const S = SECTIONS.find(x => x.kind === item.kind) || SECTIONS[0];
-        await this.say(chOf(item.kind), `🆕 ${S.news} · **${item.name}**\n「${post.title}」\n${post.link}`);
-        touched.add(item.kind);
+        await this.say(chOf(item.kind, item.name), `🆕 ${S.news} · **${item.name}**\n「${post.title}」\n${post.link}`);
+        touched.add(item.kind); touched.add('@' + item.name);
       }
-      for (const S of SECTIONS) if (secs[S.kind]?.channel) await this.putBoard(secs[S.kind].channel, secs[S.kind], R.board(S.kind), repost || touched.has(S.kind));
+      for (const it of R.s.items) {
+        const h = items[it.name];
+        const S = SECTIONS.find(x => x.kind === it.kind);
+        const label = S && `${S.icon}${R.lock(it)}${it.name}`;
+        if (h?.channel && label && h.label !== label) { // 공개/비공개가 바뀌면 창 이름 앞 표시도 바꾼다
+          await this.dc.http('PATCH', `/channels/${h.channel}`, { name: label }).then(() => { h.label = label; }).catch(e => log('창 이름 바꾸기 실패', it.name, e.message));
+        }
+        if (h?.channel) await this.putBoard(h.channel, h, R.itemBoard(it), repost || touched.has('@' + it.name)).catch(e => log('개별 창 판 오류', it.name, e.message));
+      }
+      const links = Object.fromEntries(Object.entries(items).map(([k, v]) => [k, v.channel]));
+      for (const S of SECTIONS) if (secs[S.kind]?.channel) await this.putBoard(secs[S.kind].channel, secs[S.kind], R.board(S.kind, Date.now(), links), repost);
       const chans = Object.fromEntries(SECTIONS.map(S => [S.kind, secs[S.kind]?.channel]));
       const text = R.s.sections ? R.summary(chans) : SECTIONS.filter(S => R.s.items.some(i => i.kind === S.kind)).map(S => R.board(S.kind)).join('\n\n') || R.summary();
       await this.putBoard(R.s.channel, R.s, text, repost || (!R.s.sections && news.length > 0));
       this.save();
+      if (!this.opts.noDirection) this.blogDirections().catch(e => log('블로그 방향 오류', e.message));
     } catch (e) { log('보고서 오류', e.message); }
   }
 
@@ -433,7 +502,8 @@ export class App {
     for (const u of urls.filter(isThread)) out.push(`!스레드 ${idOf(u)} ${u}`);
     if (/블로그|blog/i.test(text) || plain) for (const u of urls.filter(u => !isTube(u) && !isInsta(u) && !isThread(u))) out.push(`!블로그 ${blogName(u)} ${u}`);
     if (!out.length && !urls.length && !handles.length) {
-      if (/보고창|보고서|(블로그|유튜브|유트브|인스타|스레드).{0,12}(체크|확인|정리|현황|어때|보여)/.test(text)) out.push('!보고창');
+      if (/방향/.test(text) && /블로그/.test(text)) out.push('!방향');
+      else if (/보고창|보고서|(블로그|유튜브|유트브|인스타|스레드).{0,12}(체크|확인|정리|현황|어때|보여)/.test(text)) out.push('!보고창');
       else if (/^(사용량|사용량\s*(보여|알려)\S*)$/.test(text.trim())) out.push('!사용량');
     }
     return out;
@@ -471,6 +541,8 @@ export class App {
     if (!(await this.makeReportChannels()) && !R.s.channel) return;
     if (ver >= 1) { // 예전에 한 번 준비했으면: 창을 나누고, 새로 알게 된 것만 붙이고 정리해서 알린다
       if (ver < 3) await this.say(this.main, `📊 보고서를 창별로 나눴어요 → ${this.reportLinks()}`);
+      await this.ensureItemChannels();
+      if (ver < 4) await this.say(this.main, `📂 블로그·유튜브·인스타마다 개별 창을 만들었어요 → ${Object.entries(R.s.itemChans || {}).map(([k, v]) => `<#${v.channel}>`).join(' ')}`);
       const more = SEED_SOURCES.filter(([, name]) => !R.find(name)).map(([kind, name, url]) => `!${kind === 'youtube' ? '유튜브' : '블로그'} ${name} ${url}`);
       if (more.length) await this.addMany(more, this.main, '블로그 주소 자동 연결');
       await this.refreshReport(true, true);
@@ -586,7 +658,8 @@ const SEED_SOURCES = [
   ['blog', 'journey', 'https://journey.endic-shu.com/'],
   ['blog', 'endic-shu', 'https://www.endic-shu.com/'],
 ];
-const SEED_VERSION = 3;
+const SEED_VERSION = 4;
+const ITEM_KINDS = new Set(['blog', 'youtube', 'insta']); // 스레드는 🧵스레드 창 하나에 모아 둠
 const KIND = { 블로그: 'blog', blog: 'blog', 유튜브: 'youtube', youtube: 'youtube', 인스타: 'insta', 인스타그램: 'insta', instagram: 'insta', 스레드: 'threads', threads: 'threads' };
 
 // 주소 → 보고창 이름 (아는 블로그는 한글 이름, 나머지는 주소 앞부분)
@@ -606,7 +679,7 @@ const HELP = [
   '!full 이름 → 그 AI의 마지막 답 전체',
   '!on 이름 / !off 이름 · !lead 이름 · !new (모두|이름) 새 대화',
   '!url 이름 https://… → 그 AI의 웹 주소 바꾸기(피클·뮤즈·클로드 프로젝트)',
-  '!보고창 → 보고서(종합·블로그·유튜브·인스타·스레드 창) 만들기/새로 읽기 · !블로그·!유튜브·!인스타·!스레드 이름 주소 · !빼기 이름 · 주소만 붙여넣어도 알아서 분류',
+  '!보고창 → 보고서(종합·블로그·유튜브·인스타·스레드 창) 만들기/새로 읽기 · !방향 [블로그] → 블로그 방향 정리 · !블로그·!유튜브·!인스타·!스레드 이름 주소 · !빼기 이름 · 주소만 붙여넣어도 알아서 분류',
 ].join('\n');
 
 // 직접 실행할 때만 시작

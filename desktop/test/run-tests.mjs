@@ -121,7 +121,7 @@ fs.writeFileSync(cfgPath, '\uFEFF' + JSON.stringify({
 }));
 
 const feedState = { more: false };
-const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true });
+const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true, noDirection: true });
 const waitFor = async (fn, ms, what) => { const until = Date.now() + ms; while (Date.now() < until) { if (fn()) return true; await sleep(250); } console.log('  (기다림 끝:', what, ')'); return false; };
 const has = (ch, re) => posted.some(p => p.ch === ch && re.test(p.text));
 try {
@@ -194,13 +194,31 @@ try {
   ok(await waitFor(() => has(SUM, new RegExp(`📊 \\*\\*종합 보고서\\*\\*[\\s\\S]*📝 \\*\\*블로그\\*\\* 1개 · 🟢1[\\s\\S]*<#${BLOG}>[\\s\\S]*📸 \\*\\*인스타\\*\\* 0개[\\s\\S]*🧵 \\*\\*스레드\\*\\* 0개`)), 10000, 'summary'), '종합 창: 칸별 개수·상태·바로가기');
   ok(!has(BLOG, /🆕/), '처음 연결할 땐 옛 글을 새 글로 안 알림');
   feedState.more = true; await app.refreshReport();
-  ok(has(BLOG, /🆕 📝 새 글 · \*\*꿈의 세상\*\*\n「1151회 새 기록」/) && !has(YT, /🆕/), '새 글 알림은 그 칸 창에만');
+  ok(has(app.report.s.itemChans['꿈의 세상'].channel, /🆕 📝 새 글 · \*\*꿈의 세상\*\*\n「1151회 새 기록」/) && !has(BLOG, /🆕/) && !has(YT, /🆕/), '새 글 알림은 그 블로그 개별 창에만');
   ok(/📝 \*\*블로그 현황판/.test((msgs[BLOG] || []).at(-1)?.content || ''), '현황판은 늘 맨 아래');
   ok((msgs[BLOG] || []).filter(x => /블로그 현황판/.test(x.content)).length === 1, '현황판은 창마다 하나만');
   userSays(MAIN, '인스타 https://www.instagram.com/endic.shu/');
   ok(await waitFor(() => has(MAIN, /📸 보고서에 연결했어요: 🔗 \*\*endic\.shu\*\*/) && has(IG, /📸 \*\*인스타 현황판\*\*[\s\S]*endic\.shu[\s\S]*공식 연결/), 10000, 'insta'), '인스타 주소 → 인스타 창 (공개 목록 없음 안내)');
+  const own = n => app.report.s.itemChans?.[n]?.channel;
+  ok(await waitFor(() => own('꿈의 세상') && own('클라임블룸') && own('endic.shu'), 10000, 'item chans'), '블로그·유튜브·인스타는 하나마다 개별 창');
+  ok(made.some(m => m.name === '📝🔓꿈의 세상' && m.parent_id === CAT) && made.some(m => m.name === '▶️클라임블룸') && made.some(m => m.name === '📸endic.shu'), '개별 창 이름: 📝🔓꿈의 세상 · ▶️클라임블룸 · 📸endic.shu');
+  await app.refreshReport();
+  ok(has(own('꿈의 세상'), /📝 \*\*꿈의 세상\*\* 현황판[\s\S]*🗂️ \*\*최근 글\*\*[\s\S]*「1151회 새 기록」[\s\S]*💬 \*\*최근 댓글\*\*[\s\S]*번호 잘 보고 갑니다/), '블로그 개별 창: 최근 글 5개 + 최근 댓글');
+  ok(has(own('클라임블룸'), /▶️ \*\*클라임블룸\*\* 현황판[\s\S]*「클라임블룸 러닝곡 #3」 .* 조회 1,234/), '유튜브 개별 창: 최근 영상 + 조회수');
+  ok(has(BLOG, new RegExp(`꿈의 세상\\*\\* — .*→ <#${own('꿈의 세상')}>`)), '📝블로그 창에서 개별 창으로 바로가기');
+  userSays(MAIN, '블로그 https://secret.endic-shu.com/');
+  ok(await waitFor(() => has(MAIN, /보고서에 연결했어요: 🔒 \*\*secret\*\* — 비공개 블로그/), 10000, 'private'), '비공개 블로그도 넣고 🔒 표시');
+  await app.refreshReport();
+  ok(made.some(m => m.name === '📝🔒secret') || patched.some(x => x.name === '📝🔒secret'), '비공개 블로그 창 이름 앞에 🔒');
+  ok(made.some(m => m.name === '📝🔓꿈의 세상') || patched.some(x => x.id === own('꿈의 세상') && x.name === '📝🔓꿈의 세상'), '공개 블로그 창 이름 앞에 🔓');
+  ok(has(BLOG, /🔓 공개 \d+개: 꿈의 세상[\s\S]*🔒 비공개 1개: secret/), '📝블로그 창 맨 위에 공개·비공개 목록');
+  userSays(MAIN, '블로그 방향 정리해줘');
+  ok(await waitFor(() => has(MAIN, /`!방향`/) && has(own('꿈의 세상'), /🧭 \*\*꿈의 세상 블로그 방향\*\*/), 30000, 'direction'), '「블로그 방향 정리해줘」→ 정리 담당 AI가 블로그 창에 방향 정리');
+  ok(!has(own('secret'), /🧭/), '비공개 블로그는 방향 정리 안 함');
+  ok(/현황판/.test((msgs[own('꿈의 세상')] || []).at(-1)?.content || ''), '방향 정리 뒤에도 현황판은 맨 아래');
   userSays(MAIN, '스레드 @endic_shu');
   ok(await waitFor(() => has(MAIN, /`!스레드 endic_shu @endic_shu`/) && has(TH, /🧵 \*\*스레드 현황판\*\*[\s\S]*threads\.com\/@endic_shu/), 10000, 'threads'), '「스레드 @아이디」→ 스레드 창');
+  ok(!app.report.s.itemChans?.endic_shu, '스레드는 개별 창 없이 🧵스레드 창 하나');
   userSays(MAIN, '유트브\n@climbloom2');
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!유튜브 climbloom2 @climbloom2`/) && has(MAIN, /▶️ 보고서에 연결했어요: .*climbloom2/), 15000, 'natural'), '! 없이 「유튜브 @채널」만 써도 알아듣고 연결');
   ok(!has(MAIN, /클로드 답\(일반\)[\s\S]*climbloom2/), '그 말은 AI에게 질문으로 안 넘어감');
@@ -213,7 +231,7 @@ try {
   ok(await waitFor(() => has(MAIN, /🤖 알아들었어요 → `!보고창`/), 10000, 'status'), '「블로그 현황 체크해줘」→ 보고창 새로 읽기');
   app.report.s.seeded = true; await app.seedReport();
   ok(await waitFor(() => has(MAIN, /📋 \*\*블로그 주소 자동 연결\*\*/) && has(MAIN, /📊 보고서를 창별로 나눴어요/), 10000, 'seed2'), '예전에 준비했으면 창을 나누고 새로 알게 된 블로그만 자동 연결해 정리');
-  ok(made.length === 6 && patched.some(x => x.id === SUM && x.parent_id === CAT), '이미 있는 창은 다시 안 만듦');
+  ok(made.filter(m => m.type === 4).length === 1 && made.filter(m => m.name === '📊종합').length === 1 && new Set(made.map(m => m.name)).size === made.length && patched.some(x => x.id === SUM && x.parent_id === CAT), '이미 있는 창은 다시 안 만듦');
   ok(app.report.find('player') && app.report.find('endic-shu'), '자동 연결: player, endic-shu');
   app.report.s.seeded = false; app.report.s.items = []; await app.seedReport();
   ok(has(MAIN, /📊 보고서를 준비했어요 → 📊종합/) && has(MAIN, /📋 \*\*블로그·유튜브 연결\*\* — 10개 중 ✅ 10/), '처음 켤 때 보고서 준비 + 블로그·유튜브 10개 미리 연결');

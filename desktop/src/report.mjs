@@ -14,6 +14,8 @@ const MANUAL = new Set(['insta', 'threads']);
 export async function getText(url, timeoutMs = 20000) {
   const res = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9' }, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  // 비공개 블로그는 구글 로그인 화면으로 넘어간다
+  if (/accounts\.google\.com|ServiceLogin|blogger\.com\/blogin/.test(res.url || '')) throw new Error('HTTP 401 (비공개 — 로그인 필요)');
   return res.text();
 }
 
@@ -103,7 +105,17 @@ export class Report {
   find(name) { return this.s.items.find(i => i.name === name); }
 
   async add(kind, name, url) {
-    const r = await resolveFeed(kind, url, this.fetchText);
+    let r;
+    try { r = await resolveFeed(kind, url, this.fetchText); }
+    catch (e) {
+      // 비공개 블로그도 보고서에는 넣어 두고 🔒로 표시한다
+      if (kind !== 'blog') throw e;
+      const origin = new URL(/^https?:\/\//.test(url) ? url : 'https://' + url).origin;
+      let locked = false;
+      for (const u of [origin + '/feeds/posts/default', origin + '/']) { try { await this.fetchText(u); } catch (x) { if (/HTTP 40[13]/.test(x.message)) { locked = true; break; } } }
+      if (!locked) throw e;
+      r = { feed: origin + '/feeds/posts/default?max-results=50', home: origin };
+    }
     const old = this.find(name) || this.s.items.find(i => (r.feed ? i.feed === r.feed : i.home === r.home));
     const item = { kind, name, url, feed: r.feed, home: r.home, seen: [] };
     if (old) Object.assign(old, item); else this.s.items.push(item);
@@ -127,10 +139,12 @@ export class Report {
           r.comments = parseFeed(cx); r.commentTotal = totalOf(cx);
         } catch {}
       }
+      r.access = 'open';
       this.cache[item.name] = r;
       return r;
     } catch (e) {
-      const r = { ok: false, err: e.message, posts: this.cache[item.name]?.posts || [], at: Date.now() };
+      const access = /HTTP 40[13]/.test(e.message) ? 'private' : /HTTP 404/.test(e.message) ? 'gone' : 'unknown';
+      const r = { ok: false, access, err: access === 'private' ? '비공개 — 로그인해야 볼 수 있어요' : e.message, posts: this.cache[item.name]?.posts || [], at: Date.now() };
       this.cache[item.name] = r;
       return r;
     }
@@ -153,6 +167,7 @@ export class Report {
     if (MANUAL.has(it.kind)) return `🔗 **${it.name}** — ${it.home || it.url}`;
     const r = this.cache[it.name];
     if (!r) return `⏳ **${it.name}** — 아직 안 읽음`;
+    if (r.access === 'private') return `🔒 **${it.name}** — 비공개 블로그 (로그인한 사람만 볼 수 있어서 글 목록을 못 읽어요)`;
     if (!r.ok && !r.posts.length) return `⚠️ **${it.name}** — 못 읽음 (${r.err})`;
     const last = r.posts[0];
     const age = last ? now - last.date : Infinity;
@@ -177,17 +192,46 @@ export class Report {
   }
 
   /** 한 칸(블로그·유튜브·인스타·스레드)의 현황판 */
-  board(kind = 'blog', now = Date.now()) {
+  board(kind = 'blog', now = Date.now(), links = {}) {
     const S = SECTIONS.find(x => x.kind === kind) || SECTIONS[0];
     const t = new Date(now).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
     const list = this.s.items.filter(i => i.kind === S.kind);
     const out = [`${S.icon} **${S.title} 현황판** · ${t} 기준 · ${list.length}개`, ''];
-    out.push(...(list.length ? list.map(i => this.line(i, now, true)) : [`　아직 없음 → 지휘실에 \`${S.title} ${S.example}\` 처럼 쓰면 붙어요`]));
+    if (S.kind === 'blog' && list.length) {
+      const acc = list.map(i => this.cache[i.name]?.access);
+      const op = list.filter((_, k) => acc[k] === 'open').map(i => i.name), pr = list.filter((_, k) => acc[k] === 'private').map(i => i.name);
+      out.push(`🔓 공개 ${op.length}개${op.length ? ': ' + op.join(', ') : ''}`, `🔒 비공개 ${pr.length}개${pr.length ? ': ' + pr.join(', ') : ''}`, '');
+    }
+    out.push(...(list.length ? list.map(i => this.line(i, now, true).replace(/\n|$/, m => (links[i.name] ? ` → <#${links[i.name]}>` : '') + m)) : [`　아직 없음 → 지휘실에 \`${S.title} ${S.example}\` 처럼 쓰면 붙어요`]));
     out.push('', MANUAL.has(S.kind)
       ? 'ℹ️ 인스타·스레드는 로그인 없이 읽을 수 있는 공개 목록이 없어서 지금은 계정 주소만 모아 둬요. 메타 공식 연결(API 토큰)을 하면 새 게시물·반응까지 자동으로 보여 줄 수 있어요.'
       : (S.kind === 'blog' ? '🔎 검색어·검색 순위·방문 수는 구글 서치 콘솔 연결이 필요해요 (아직 미연결)\n' : '') + '🟢 2일 안에 새 글 · 🟡 7일 안 · 🔴 7일 넘게 쉼 · 30분마다 자동으로 바뀌어요');
     return out.join('\n');
   }
+
+  /** 블로그·유튜브 하나만 보는 개별 창의 현황판: 상태 + 최근 글·영상 5개 + 최근 댓글 */
+  itemBoard(it, now = Date.now()) {
+    const S = SECTIONS.find(x => x.kind === it.kind) || SECTIONS[0];
+    const t = new Date(now).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    const r = this.cache[it.name];
+    const acc = r?.access === 'private' ? '🔒 비공개' : r?.access === 'open' ? '🔓 공개' : '';
+    const out = [`${S.icon} **${it.name}** 현황판 · ${t} 기준${S.kind === 'blog' && acc ? ` · ${acc}` : ''}`, `🔗 <${it.home || it.url}>`, '', this.line(it, now, true)];
+    if (r?.posts?.length) {
+      out.push('', `🗂️ **최근 ${S.kind === 'youtube' ? '영상' : '글'}**`);
+      for (const p of r.posts.slice(0, 5)) out.push(`• 「${p.title}」 ${ago(now - p.date)}${p.views != null ? ` · 조회 ${n(p.views)}` : ''} <${p.link}>`);
+    }
+    if (r?.comments?.length) {
+      out.push('', '💬 **최근 댓글**');
+      for (const c of r.comments.slice(0, 3)) out.push(`• 「${c.title.slice(0, 80)}」 ${ago(now - c.date)}`);
+    }
+    if (MANUAL.has(S.kind)) { out.push('', 'ℹ️ 인스타는 로그인 없이 읽을 수 있는 공개 목록이 없어서 지금은 계정 주소만 둬요. 메타 공식 연결(API 토큰)을 하면 새 게시물·반응까지 자동으로 보여 줄 수 있어요.'); return out.join('\n'); }
+    if (S.kind === 'blog') out.push('', '🔎 검색어·검색 순위·방문 수는 구글 서치 콘솔 연결이 필요해요 (아직 미연결)');
+    out.push('🟢 2일 안에 새 글 · 🟡 7일 안 · 🔴 7일 넘게 쉼 · 30분마다 자동으로 바뀌어요');
+    return out.join('\n');
+  }
+
+  /** 채널 이름 앞에 붙일 공개/비공개 표시 (블로그만) */
+  lock(it) { const a = this.cache[it.name]?.access; return it.kind !== 'blog' ? '' : a === 'private' ? '🔒' : a === 'open' ? '🔓' : ''; }
 
   /** 종합 창: 칸마다 몇 개 · 상태 요약 · 바로가기 */
   summary(chans = {}, now = Date.now()) {

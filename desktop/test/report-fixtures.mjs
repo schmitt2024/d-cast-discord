@@ -14,6 +14,7 @@ export const comments = `<?xml version='1.0'?><feed xmlns='http://www.w3.org/200
 export function makeFetch(state = { more: false }) {
   return async url => {
     if (url.includes('dream-ledger.blogspot.com/feeds/comments/default')) return comments;
+    if (url.includes('secret.endic-shu.com')) throw new Error('HTTP 401 (비공개 — 로그인 필요)');
     if (url.includes('dream-ledger.blogspot.com/feeds/posts/default')) return blogger(state.more ? newEntry : '');
     if (/(blogspot|endic-shu)\.com\/feeds\/posts\/default/.test(url)) return blogger('');
     if (url.includes('blogspot.com/')) return `<html><link rel="alternate" type="application/atom+xml" href="${new URL(url).origin}/feeds/posts/default"></html>`;
