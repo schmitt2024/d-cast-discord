@@ -1,0 +1,10 @@
+{
+  "name": "dcast-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "엔디캐스트 디스코드 ↔ PC 크롬의 AI 웹사이트(Claude·ChatGPT·Gemini·Perplexity·Grok) 중계",
+  "type": "module",
+  "main": "src/main.mjs",
+  "scripts": { "start": "node src/main.mjs", "test": "node test/run-tests.mjs" },
+  "dependencies": { "playwright-core": "1.66.1" }
+}

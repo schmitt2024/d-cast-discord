@@ -1,0 +1,33 @@
+﻿# D-Cast 데스크탑 시작: AI 전용 크롬을 켜고, 디스코드 중계 프로그램을 돌린다. 이 창을 닫으면 멈춰요.
+$ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$Root = $PSScriptRoot
+$host.UI.RawUI.WindowTitle = 'D-Cast 데스크탑 (이 창을 닫으면 멈춰요)'
+
+# 이 창이 켜져 있는 동안 컴퓨터가 잠자기로 들어가지 않게 (화면은 꺼져도 됨)
+Add-Type -Namespace DCast -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
+[DCast.Power]::SetThreadExecutionState([uint32]'0x80000001') | Out-Null
+
+$cfg = @('F:\클라임블룸\dcast.config.json', (Join-Path $Root 'dcast.config.json')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $cfg) { Write-Host "❌ dcast.config.json 을 못 찾았어요 (F:\클라임블룸 확인)" -ForegroundColor Red; Read-Host; exit }
+
+function Test-Chrome { try { Invoke-RestMethod 'http://127.0.0.1:9222/json/version' -TimeoutSec 2 | Out-Null; $true } catch { $false } }
+if (-not (Test-Chrome)) {
+  $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $chrome) { Write-Host "❌ 크롬이 없어요" -ForegroundColor Red; Read-Host; exit }
+  $sites = 'https://claude.ai/new', 'https://chatgpt.com/', 'https://gemini.google.com/app', 'https://www.perplexity.ai/', 'https://grok.com/'
+  $chromeArgs = @('--remote-debugging-port=9222', "--user-data-dir=`"$Root\chrome-profile`"", '--no-first-run',
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows') + $sites
+  Start-Process $chrome -ArgumentList $chromeArgs
+  for ($i = 0; $i -lt 30 -and -not (Test-Chrome); $i++) { Start-Sleep 1 }
+}
+Write-Host "✅ AI 전용 크롬 켜짐 — 처음이면 각 탭에서 로그인해 주세요 (평소 크롬과 따로예요)" -ForegroundColor Green
+Write-Host "   크롬 창은 최소화해도 되지만 닫지는 마세요."
+
+while ($true) {
+  & "$Root\node\node.exe" "$Root\app\src\main.mjs" $cfg
+  $code = $LASTEXITCODE
+  if ($code -eq 2 -or $code -eq 3) { Write-Host "설정을 고친 뒤 다시 실행해 주세요." -ForegroundColor Yellow; Read-Host "Enter를 누르면 닫혀요"; break }
+  Write-Host "프로그램이 멈춰서 10초 뒤 다시 시작해요… (끄려면 이 창을 닫으세요)" -ForegroundColor Yellow
+  Start-Sleep 10
+}
