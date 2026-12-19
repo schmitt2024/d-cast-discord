@@ -17,7 +17,7 @@ export const AGENTS = [
     sel: { input: 'textarea, div[contenteditable="true"]', send: 'button[type="submit"]',
       answer: 'div.message-bubble', stop: 'button[aria-label*="Stop"], button[aria-label*="중지"]' } },
   { id: 'sider', name: '사이더', aliases: ['사이더', 'sider', '사이드'], role: '여러 AI 모델을 한곳에서(사이더)', url: 'https://sider.ai/chat', sel: {} },
-  { id: 'muse', name: '뮤즈', aliases: ['뮤즈', 'muse'], role: '이미지·인스타 감성', url: '', sel: {} },
+  { id: 'muse', name: '뮤즈', aliases: ['뮤즈', 'muse'], role: '이미지·인스타 감성', url: '', sel: { answer: 'div.hatch-chat-groupable-bubble' }, stableSec: 15 },
   { id: 'pickle', name: '피클', aliases: ['피클', 'pickle'], role: '개인 기억·일정(직접 부를 때만)', url: '', sel: {}, guarded: true },
 ];
 
@@ -53,7 +53,7 @@ export class Site {
   constructor(agent, context, opts = {}) {
     this.a = agent; this.ctx = context; this.page = null;
     this.timeoutMs = (opts.timeoutSec || 150) * 1000;
-    this.stableMs = (opts.stableSec || 6) * 1000;
+    this.stableMs = (agent.stableSec || opts.stableSec || 6) * 1000;
     this.log = opts.log || (() => {});
   }
 
@@ -150,7 +150,7 @@ export class Site {
   async snapshot() {
     return this.page.evaluate(sel => {
       const list = sel ? [...document.querySelectorAll(sel)] : [];
-      return { count: list.length, last: list.length ? list[list.length - 1].innerText : '', body: document.body.innerText };
+      return { count: list.length, last: list.length ? list[list.length - 1].innerText : '', all: list.slice(-12).map(e => e.innerText), body: document.body.innerText };
     }, this.a.sel.answer || '');
   }
 
@@ -168,7 +168,7 @@ export class Site {
       let now;
       try { now = await this.snapshot(); } catch { continue; }
       let cur = '';
-      if (now.count > before.count || (now.count === before.count && now.count > 0 && now.last !== before.last)) cur = now.last;
+      if (now.count > before.count || (now.count === before.count && now.count > 0 && now.last !== before.last)) cur = afterPrompt(now.all, now.last, prompt);
       else if (!this.a.sel.answer || now.count === 0) cur = diffBody(before.body, now.body, prompt);
       cur = (cur || '').trim();
       if (cur !== last) { last = cur; since = Date.now(); continue; }
@@ -192,3 +192,4 @@ export function diffBody(before, after, prompt) {
   if (tail) { const k = added.lastIndexOf(tail); if (k >= 0) added = added.slice(k + tail.length); }
   return added.trim();
 }
+export function afterPrompt(all, last, prompt) { const lines = String(prompt || ``).split(`\n`).map(l => l.trim()).filter(Boolean); const tail = (lines.pop() || ``).slice(-30); if (!tail || !all) return last; let k = -1; all.forEach((t, i) => { if (t.includes(tail)) k = i; }); if (k < 0) return last; return all.slice(k + 1).join(`\n\n`); }
