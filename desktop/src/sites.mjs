@@ -81,7 +81,7 @@ export class Site {
       const h = await p.evaluateHandle(sel => {
         const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none'; };
         const pick = list => [...list].filter(el => visible(el) && !el.disabled && el.getAttribute('aria-hidden') !== 'true').pop();
-        return (sel && pick(document.querySelectorAll(sel))) || pick(document.querySelectorAll('textarea')) || pick(document.querySelectorAll('[contenteditable="true"]')) || null;
+        return (sel && pick(document.querySelectorAll(sel))) || pick(document.querySelectorAll('textarea')) || pick(document.querySelectorAll('[contenteditable]:not([contenteditable="false"]), [role="textbox"]')) || null;
       }, this.a.sel.input || '');
       const el = h.asElement();
       if (el) return el;
