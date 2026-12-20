@@ -131,6 +131,7 @@ const gFetch = async (url, o = {}) => {
   if (url.endsWith('/webmasters/v3/sites')) return J({ siteEntry: [{ siteUrl: 'https://dream-ledger.blogspot.com/', permissionLevel: 'siteOwner' }, { siteUrl: 'sc-domain:endic-shu.com', permissionLevel: 'siteOwner' }] });
   if (url.includes('/searchAnalytics/query')) { const b = JSON.parse(o.body); const wander = /wander/.test(JSON.stringify(b.dimensionFilterGroups || '')); return J(b.dimensions ? { rows: [{ keys: [wander ? '서울 여행' : '로또 번호'], clicks: 9, impressions: 300, position: 4.2 }] } : { rows: [{ clicks: wander ? 7 : 56, impressions: wander ? 210 : 1000, position: wander ? 8.5 : 12.3 }] }); }
   if (url.endsWith('/v2/accounts')) return J({ accounts: [{ name: 'accounts/pub-1234567890123456' }] });
+  if (url.includes('reports:generate') && !/dateRange=(TODAY|YESTERDAY|MONTH_TO_DATE|YEAR_TO_DATE|LAST_7_DAYS|LAST_30_DAYS)&/.test(url)) return J({ error: { message: "Invalid value at 'date_range'" } }, 400);
   if (url.includes('reports:generate')) return J({ rows: [{ cells: [{ value: 'dream-ledger.blogspot.com' }, { value: '1234.5' }, { value: '880' }] }], totals: { cells: [{}, { value: '1234.5' }, { value: '880' }] } });
   return J({}, 404);
 };
@@ -260,9 +261,9 @@ try {
   { const n0 = posted.filter(p => p.ch === MAIN && /정리 담당:/.test(p.text)).length; userSays(MAIN, '!status');
   ok(await waitFor(() => posted.filter(p => p.ch === MAIN && /정리 담당:/.test(p.text)).length > n0, 10000, 'not blocked'), '구글 허용을 기다리는 동안에도 다른 명령을 받음'); }
   { const u = new URL(opened[5]); const cb = new URL(u.searchParams.get('redirect_uri')); cb.searchParams.set('code', 'c0de'); cb.searchParams.set('state', u.searchParams.get('state')); await fetch(cb); }
-  ok(await waitFor(() => has(MAIN, /✅ \*\*구글 연결 완료\*\*[\s\S]*서치 콘솔에서 찾은 블로그 \d+개: [^\n]*꿈의 세상[\s\S]*예상 수익 ₩1,235/), 15000, 'gdone'), '허용하면 연결 완료 + 찾은 블로그·수익 요약');
+  ok(await waitFor(() => has(MAIN, /✅ \*\*구글 연결 완료\*\*[\s\S]*서치 콘솔에서 찾은 블로그 \d+개: [^\n]*꿈의 세상[\s\S]*서치 콘솔에 없는 블로그 \d+개: [^\n]*칠이공 노트[\s\S]*예상 수익 ₩1,235/), 15000, 'gdone'), '허용하면 연결 완료 + 찾은 블로그·수익 요약');
   ok(fs.existsSync(path.join(gDir, 'google-token.json')) && fs.existsSync(path.join(gDir, 'google-client.json')) && !posted.some(p => /rt|sec"/.test(p.text) && /refresh|client_secret/.test(p.text)), '로그인 표·열쇠는 PC 파일에만 (디스코드에 안 올림)');
-  ok(await waitFor(() => has(own('꿈의 세상'), /🔎 검색\(최근 28일\): 노출 1,000 · 클릭 56 · 평균 12\.3위\n　　인기 검색어: 「로또 번호」 4위/) && has(own('꿈의 세상'), /💵 수익\(최근 28일\): ₩1,235/), 10000, 'g board'), '블로그 창에 검색 노출·클릭·순위·인기 검색어와 수익');
+  ok(await waitFor(() => has(own('꿈의 세상'), /🔎 검색\(최근 28일\): 노출 1,000 · 클릭 56 · 평균 12\.3위\n　　인기 검색어: 「로또 번호」 4위/) && has(own('꿈의 세상'), /💵 수익\(최근 30일\): ₩1,235/), 10000, 'g board'), '블로그 창에 검색 노출·클릭·순위·인기 검색어와 수익');
   ok(has(own('Wander Korea-log'), /🔎 검색\(최근 28일\): 노출 210 · 클릭 7[\s\S]*「서울 여행」/) && has(own('칠이공 노트'), /🔎 검색: 서치 콘솔에 이 블로그가 등록돼 있지 않아요/), '도메인 속성(sc-domain)도 블로그별로 나눠 읽음 · 등록 안 된 블로그는 안내');
   ok(await waitFor(() => has(BLOG, /🔎 검색·💵 수익은 구글 서치 콘솔·애드센스에서 6시간마다 받아요/), 10000, 'g foot'), '현황판 안내가 「연결됨」으로 바뀜');
   userSays(MAIN, 'https://search.google.com/search-console?resource_id=x');

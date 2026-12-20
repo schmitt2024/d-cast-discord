@@ -200,7 +200,8 @@ export class App {
       if (this.state.gsetup >= SETUP_PAGES.length && G.client() && !this.gLogging) this.googleLogin().catch(() => {}); // 열쇠 다운로드를 끝냈으면 바로 허용 화면
       return;
     }
-    if (!force && Date.now() - (R.s.google?.at || 0) < 6 * 3600000) return;
+    const every = R.s.google?.adsErr || R.s.google?.searchErr ? 30 * 60000 : 6 * 3600000; // 오류가 있었으면 30분 뒤 다시
+    if (!force && Date.now() - (R.s.google?.at || 0) < every) return;
     const blogs = R.s.items.filter(i => i.kind === 'blog');
     const g = { at: Date.now() };
     try { g.search = await G.search(blogs); } catch (e) { g.searchErr = e.message; log('서치 콘솔 오류', e.message); }
@@ -211,8 +212,9 @@ export class App {
   googleSummary() {
     const g = this.report.s.google || {};
     const found = Object.entries(g.search || {}).filter(([, v]) => !v.none && !v.err).map(([k]) => k);
-    return [g.search ? `서치 콘솔에서 찾은 블로그 ${found.length}개${found.length ? ': ' + found.join(', ') : ''}` : g.searchErr ? `서치 콘솔 ⚠️ ${g.searchErr}` : '',
-      g.ads ? `애드센스 최근 28일 예상 수익 ₩${Math.round(g.ads.total).toLocaleString('ko-KR')}` : g.adsErr ? `애드센스 ⚠️ ${g.adsErr}` : ''].filter(Boolean).join(' · ');
+    const missing = Object.entries(g.search || {}).filter(([, v]) => v.none).map(([k, v]) => k + (v.unverified ? '(소유 확인 전)' : ''));
+    return [g.search ? `서치 콘솔에서 찾은 블로그 ${found.length}개${found.length ? ': ' + found.join(', ') : ''}${missing.length ? `\n서치 콘솔에 없는 블로그 ${missing.length}개: ${missing.join(', ')}` : ''}` : g.searchErr ? `서치 콘솔 ⚠️ ${g.searchErr}` : '',
+      g.ads ? `애드센스 최근 30일 예상 수익 ₩${Math.round(g.ads.total).toLocaleString('ko-KR')}` : g.adsErr ? `애드센스 ⚠️ ${g.adsErr}` : ''].filter(Boolean).join(' · ');
   }
 
   restOnce() {

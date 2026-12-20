@@ -116,14 +116,16 @@ export class Google {
 
   /** 서치 콘솔: 블로그마다 최근 28일 노출·클릭·평균 순위·인기 검색어 */
   async search(items, now = Date.now()) {
-    const sites = ((await this.api('https://www.googleapis.com/webmasters/v3/sites')).siteEntry || []).filter(s => s.permissionLevel !== 'siteUnverifiedUser').map(s => s.siteUrl);
+    const all = (await this.api('https://www.googleapis.com/webmasters/v3/sites')).siteEntry || [];
+    const sites = all.filter(s => s.permissionLevel !== 'siteUnverifiedUser').map(s => s.siteUrl);
+    const unverified = all.filter(s => s.permissionLevel === 'siteUnverifiedUser').map(s => s.siteUrl);
     const range = { startDate: dateStr(now - 30 * DAY), endDate: dateStr(now - 2 * DAY) };
     const out = {};
     for (const it of items) {
       const h = hostOf(it.home || it.url);
       if (!h) continue;
       const prop = sites.find(s => hostOf(s) === h) || sites.find(s => s.startsWith('sc-domain:') && (h === s.slice(10) || h.endsWith('.' + s.slice(10))));
-      if (!prop) { out[it.name] = { none: true }; continue; }
+      if (!prop) { out[it.name] = unverified.some(s => hostOf(s) === h) ? { none: true, unverified: true } : { none: true }; continue; }
       const filt = prop.startsWith('sc-domain:') ? [{ filters: [{ dimension: 'page', operator: 'contains', expression: '//' + h + '/' }] }] : undefined;
       const q = p => this.api(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(prop)}/searchAnalytics/query`, { ...range, ...p, ...(filt ? { dimensionFilterGroups: filt } : {}) });
       try {
@@ -135,11 +137,11 @@ export class Google {
     return out;
   }
 
-  /** 애드센스: 최근 28일 사이트별 예상 수익 */
+  /** 애드센스: 최근 30일 사이트별 예상 수익 (기간 이름은 LAST_7_DAYS·LAST_30_DAYS 같은 정해진 것만 된다) */
   async adsense() {
     const acc = (await this.api('https://adsense.googleapis.com/v2/accounts')).accounts?.[0];
     if (!acc) return null;
-    const q = new URLSearchParams({ dateRange: 'LAST_28_DAYS', currencyCode: 'KRW' });
+    const q = new URLSearchParams({ dateRange: 'LAST_30_DAYS', currencyCode: 'KRW' });
     q.append('dimensions', 'DOMAIN_NAME'); q.append('metrics', 'ESTIMATED_EARNINGS'); q.append('metrics', 'PAGE_VIEWS');
     const r = await this.api(`https://adsense.googleapis.com/v2/${acc.name}/reports:generate?${q}`);
     const byHost = {};

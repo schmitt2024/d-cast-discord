@@ -207,14 +207,14 @@ export class Report {
       const g = this.s.google;
       if (it.kind === 'blog' && g?.search && detail === true) {
         const v = g.search[it.name];
-        if (v?.none) out.push('　🔎 검색: 서치 콘솔에 이 블로그가 등록돼 있지 않아요');
+        if (v?.none) out.push(v.unverified ? '　🔎 검색: 서치 콘솔에 있지만 소유 확인이 안 됐어요' : '　🔎 검색: 서치 콘솔에 이 블로그가 등록돼 있지 않아요');
         else if (v?.err) out.push(`　🔎 검색: ⚠️ ${v.err}`);
         else if (v) out.push(`　🔎 검색(최근 28일): 노출 ${n(v.imp)} · 클릭 ${n(v.clicks)}${v.pos ? ` · 평균 ${v.pos.toFixed(1)}위` : ''}${v.queries.length ? `\n　　인기 검색어: ${v.queries.map(q => `「${q.q}」 ${q.pos.toFixed(0)}위`).join(' · ')}` : ''}`);
       }
       if (it.kind === 'blog' && g?.ads && detail === true) {
         let h = ''; try { h = new URL(it.home || it.url).hostname.replace(/^www\./, '').toLowerCase(); } catch {}
         const a = g.ads.byHost?.[h];
-        out.push(`　💵 수익(최근 28일): ${a ? `₩${Math.round(a.won).toLocaleString('ko-KR')} · 광고 페이지 조회 ${n(a.views)}` : '아직 없음'}`);
+        out.push(`　💵 수익(최근 30일): ${a ? `₩${Math.round(a.won).toLocaleString('ko-KR')} · 광고 페이지 조회 ${n(a.views)}` : '아직 없음'}`);
       }
       if (r.ads) out.push('　' + this.adsLine(r));
       if (r.comments) {
