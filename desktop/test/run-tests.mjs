@@ -135,7 +135,7 @@ const gFetch = async (url, o = {}) => {
   return J({}, 404);
 };
 const google = new Google(gDir, { fetchFn: gFetch, open: u => opened.push(u), downloads: dlDir });
-const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true, noDirection: true, keepAgents: true, google });
+const app = new App(cfgPath, { cdp: 'http://127.0.0.1:47222', pollMs: 300, fetchText: makeFetch(feedState), noSeed: true, noDirection: true, keepAgents: true, google, noLock: true });
 const waitFor = async (fn, ms, what) => { const until = Date.now() + ms; while (Date.now() < until) { if (fn()) return true; await sleep(250); } console.log('  (기다림 끝:', what, ')'); return false; };
 const has = (ch, re) => posted.some(p => p.ch === ch && re.test(p.text));
 try {
@@ -257,6 +257,8 @@ try {
   fs.writeFileSync(path.join(dlDir, 'client_secret_123.apps.googleusercontent.com.json'), JSON.stringify({ installed: { client_id: 'cid', client_secret: 'sec' } }));
   userSays(MAIN, '다음');
   ok(await waitFor(() => has(MAIN, /🔐 \*\*마지막 단계\*\*/) && /accounts\.google\.com/.test(opened[5] || ''), 10000, 'glogin'), '다운로드 폴더의 열쇠를 찾아 구글 허용 화면을 띄움');
+  { const n0 = posted.filter(p => p.ch === MAIN && /정리 담당:/.test(p.text)).length; userSays(MAIN, '!status');
+  ok(await waitFor(() => posted.filter(p => p.ch === MAIN && /정리 담당:/.test(p.text)).length > n0, 10000, 'not blocked'), '구글 허용을 기다리는 동안에도 다른 명령을 받음'); }
   { const u = new URL(opened[5]); const cb = new URL(u.searchParams.get('redirect_uri')); cb.searchParams.set('code', 'c0de'); cb.searchParams.set('state', u.searchParams.get('state')); await fetch(cb); }
   ok(await waitFor(() => has(MAIN, /✅ \*\*구글 연결 완료\*\*[\s\S]*서치 콘솔에서 찾은 블로그 \d+개: [^\n]*꿈의 세상[\s\S]*예상 수익 ₩1,235/), 15000, 'gdone'), '허용하면 연결 완료 + 찾은 블로그·수익 요약');
   ok(fs.existsSync(path.join(gDir, 'google-token.json')) && fs.existsSync(path.join(gDir, 'google-client.json')) && !posted.some(p => /rt|sec"/.test(p.text) && /refresh|client_secret/.test(p.text)), '로그인 표·열쇠는 PC 파일에만 (디스코드에 안 올림)');

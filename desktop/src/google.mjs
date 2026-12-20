@@ -45,7 +45,7 @@ export class Google {
   /** 열쇠 파일: 정해진 자리에 없으면 다운로드 폴더의 client_secret_….json 을 찾아 옮겨 온다 */
   client() {
     if (!fs.existsSync(this.clientPath)) {
-      for (const d of [this.downloads, path.join(this.dir, '..')]) {
+      for (const d of [this.downloads, this.dir, path.join(this.dir, '..')]) {
         let files = [];
         try { files = fs.readdirSync(d).filter(f => /^client_secret_.*\.json$/i.test(f)).map(f => path.join(d, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs); } catch {}
         if (files[0]) { fs.copyFileSync(files[0], this.clientPath); break; }

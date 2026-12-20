@@ -128,6 +128,8 @@ export class App {
     if (this.hold && ch === this.main) { this.hold.push(String(text)); return; } // 묶어서 한 글로 올리는 중
     try { await this.dc.send(ch, text); } catch (e) { log('보내기 실패', e.message); }
   }
+  /** 묶는 중이어도 바로 보낸다 (구글 연결처럼 사장님이 지금 봐야 하는 글) */
+  async sayNow(ch, text) { try { await this.dc.send(ch, text); } catch (e) { log('보내기 실패', e.message); } }
   /** 그동안 모은 지휘실 알림을 한 글로 올린다 */
   async flush(title = '') {
     const h = this.hold; this.hold = null;
@@ -167,8 +169,9 @@ export class App {
   async googleCmd(arg, ch = this.main) {
     const G = this.google;
     if (G.connected && arg !== '다시') { await this.googleData(true); return this.say(ch, `🔎 구글은 이미 연결돼 있어요. ${this.googleSummary()}\n다시 연결하려면 \`!구글 다시\``); }
-    if (G.client()) return this.googleLogin(ch);
-    let step = arg === '다음' ? this.state.gsetup + 1 : (this.state.gsetup || 1);
+    if (G.client()) { this.googleLogin(ch).catch(e => log('구글 연결 오류', e.message)); return; } // 허용을 기다리는 동안에도 D-Cast는 계속 말을 듣는다
+    if (this.state.gsetup > 0 && arg !== '다음') return this.sayNow(ch, `📥 아직 열쇠 파일(client_secret_….json)을 못 찾았어요. 받은 파일을 다운로드 폴더나 ${this.google.dir} 에 두고 다시 \`!구글\` 이라고 써 주세요. (구글 화면 ${this.state.gsetup}단계부터 이어 하려면 \`다음\`)`);
+    let step = arg === '다음' ? this.state.gsetup + 1 : 1;
     if (step > SETUP_PAGES.length) { this.state.gsetup = SETUP_PAGES.length; this.save(); return this.say(ch, '📥 「JSON 다운로드」로 받은 파일을 아직 못 찾았어요. 5번 화면에서 다운로드를 누른 뒤 \`다음\`이라고 써 주세요.'); }
     this.state.gsetup = step; this.save();
     const [n, url, what] = SETUP_PAGES[step - 1];
@@ -177,16 +180,16 @@ export class App {
   }
 
   async googleLogin(ch = this.main) {
-    if (this.gLogging) return;
+    if (this.gLogging) return this.sayNow(ch, '🔐 구글 허용 화면을 띄워 두었어요 — 브라우저에서 계정 고르고 「계속」 → 「허용」만 누르면 돼요. (안 보이면 10분 뒤 다시 `!구글`)');
     this.gLogging = true;
-    await this.say(ch, '🔐 **마지막 단계** — 평소 브라우저에 구글 허용 화면을 띄웠어요. 사장님 계정을 고르고, 「확인되지 않은 앱」이 나오면 「계속」, 그다음 「허용」(또는 「계속」)만 누르면 끝나요.');
+    await this.sayNow(ch, '🔐 **마지막 단계** — 평소 브라우저에 구글 허용 화면을 띄웠어요. 사장님 계정을 고르고, 「확인되지 않은 앱」이 나오면 「계속」, 그다음 「허용」(또는 「계속」)만 누르면 끝나요.');
     try {
       await this.google.login();
       this.state.gsetup = 0; this.save();
       await this.googleData(true);
-      await this.say(ch, `✅ **구글 연결 완료** — 서치 콘솔(검색어·순위·클릭)과 애드센스(수익)를 블로그 창에 띄워요. 6시간마다 새로 받아요.\n${this.googleSummary()}`);
+      await this.sayNow(ch, `✅ **구글 연결 완료** — 서치 콘솔(검색어·순위·클릭)과 애드센스(수익)를 블로그 창에 띄워요. 6시간마다 새로 받아요.\n${this.googleSummary()}`);
       await this.refreshReport(true, false);
-    } catch (e) { await this.say(ch, `⚠️ 구글 연결이 안 됐어요: ${e.message}\n다시 하려면 지휘실에 \`구글 연결\``); }
+    } catch (e) { await this.sayNow(ch, `⚠️ 구글 연결이 안 됐어요: ${e.message}\n다시 하려면 지휘실에 \`구글 연결\``); }
     finally { this.gLogging = false; }
   }
 
@@ -194,7 +197,7 @@ export class App {
   async googleData(force = false) {
     const G = this.google, R = this.report;
     if (!G.connected) {
-      if (this.state.gsetup >= SETUP_PAGES.length && G.client()) await this.googleLogin(); // 열쇠 다운로드를 끝냈으면 바로 허용 화면
+      if (this.state.gsetup >= SETUP_PAGES.length && G.client() && !this.gLogging) this.googleLogin().catch(() => {}); // 열쇠 다운로드를 끝냈으면 바로 허용 화면
       return;
     }
     if (!force && Date.now() - (R.s.google?.at || 0) < 6 * 3600000) return;
@@ -786,7 +789,20 @@ export class App {
     }
   }
 
+  /** D-Cast는 한 PC에 하나만: 이미 켜져 있으면 새로 켠 쪽이 조용히 끝난다 */
+  lockOnce() {
+    const lock = path.join(path.dirname(this.cfgPath), 'dcast-desktop.lock');
+    try {
+      const pid = +fs.readFileSync(lock, 'utf8');
+      if (pid && pid !== process.pid) { try { process.kill(pid, 0); throw Object.assign(new Error(`D-Cast가 이미 켜져 있어요 (번호 ${pid}) — 하나만 켜 둘게요`), { exitCode: 0 }); } catch (e) { if (e.exitCode === 0) throw e; } }
+    } catch (e) { if (e.exitCode === 0) throw e; }
+    fs.writeFileSync(lock, String(process.pid));
+    const off = () => { try { if (+fs.readFileSync(lock, 'utf8') === process.pid) fs.unlinkSync(lock); } catch {} };
+    process.once('exit', off);
+  }
+
   async run() {
+    if (!this.opts?.noLock) this.lockOnce();
     if (!this.cfg.hubToken || /REPLACE/.test(this.cfg.hubToken)) throw Object.assign(new Error('설정 파일에 봇 토큰(hubToken)이 없어요'), { exitCode: 3 });
     await this.connect();
     await this.pollOnce(true);
@@ -857,5 +873,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   log('설정 파일:', p);
   const app = new App(p);
   process.on('unhandledRejection', e => log('오류', e?.stack || e));
-  app.run().catch(e => { console.error('❌', e.message); process.exit(e.exitCode || 1); });
+  app.run().catch(e => { console.error('❌', e.message); process.exit(e.exitCode ?? 1); });
 }
