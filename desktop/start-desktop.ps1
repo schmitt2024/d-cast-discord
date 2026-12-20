@@ -5,6 +5,7 @@ $Root = $PSScriptRoot
 $host.UI.RawUI.WindowTitle = 'D-Cast 데스크탑 (이 창을 닫으면 멈춰요)'
 
 # 이 창이 켜져 있는 동안 컴퓨터가 잠자기로 들어가지 않게 (화면은 꺼져도 됨)
+$env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $Root 'tmp')).FullName # dcast-tmp: C 드라이브가 꽉 차도 되게 임시 파일은 F: 에
 Add-Type -Namespace DCast -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
 [DCast.Power]::SetThreadExecutionState([uint32]'0x80000001') | Out-Null
 
