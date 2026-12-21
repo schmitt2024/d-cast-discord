@@ -17,6 +17,12 @@ $conf = [IO.File]::ReadAllText($cfg) | ConvertFrom-Json
 $useAside = ($conf.browser -eq 'aside')
 $port = if ($conf.cdp) { ([uri]$conf.cdp).Port } elseif ($useAside) { 9223 } else { 9222 }
 function Test-Chrome { try { Invoke-RestMethod "http://127.0.0.1:$port/json/version" -TimeoutSec 2 | Out-Null; $true } catch { $false } }
+# dcast-one: 시작 창이 이미 떠 있으면 하나만 (두 번 켜면 브라우저도 두 개 뜸)
+$me = $PID; $others = @(Get-CimInstance Win32_Process -Filter "name='powershell.exe' or name='pwsh.exe'" | Where-Object { $_.ProcessId -ne $me -and $_.CommandLine -match 'start-desktop' })
+if ($others.Count) { Write-Host "이미 D-Cast 시작 창이 켜져 있어요. 이 창은 닫을게요." -ForegroundColor Yellow; Start-Sleep 3; exit }
+# 전용 프로필 브라우저가 이미 떠 있는데 아직 준비 중이면 새로 켜지 말고 기다린다
+$profHint = if ($useAside) { 'aside-profile' } else { 'chrome-profile' }
+if (-not (Test-Chrome) -and (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match [regex]::Escape($profHint) })) { for ($i = 0; $i -lt 60 -and -not (Test-Chrome); $i++) { Start-Sleep 1 } }
 if (-not (Test-Chrome)) {
   if ($useAside) { $list = @("$env:ProgramFiles\Aside\Application\Aside.exe", "$env:LOCALAPPDATA\Aside\Application\Aside.exe"); $prof = 'aside-profile' }
   else { $list = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"); $prof = 'chrome-profile' }
@@ -26,7 +32,7 @@ if (-not (Test-Chrome)) {
   $chromeArgs = @("--remote-debugging-port=$port", "--user-data-dir=`"$Root\$prof`"", '--no-first-run',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows')
   Start-Process $chrome -ArgumentList $chromeArgs
-  for ($i = 0; $i -lt 30 -and -not (Test-Chrome); $i++) { Start-Sleep 1 }
+  for ($i = 0; $i -lt 60 -and -not (Test-Chrome); $i++) { Start-Sleep 1 }
 }
 Write-Host "✅ AI 전용 브라우저($(if ($useAside) {'Aside'} else {'크롬'})) 켜짐 — 처음이면 각 탭에서 로그인해 주세요 (평소 크롬과 따로예요)" -ForegroundColor Green
 Write-Host "   브라우저 창은 최소화해도 되지만 닫지는 마세요."

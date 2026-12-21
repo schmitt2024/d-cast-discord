@@ -18,11 +18,12 @@ export const AGENTS = [
       answer: 'div.message-bubble', stop: 'button[aria-label*="Stop"], button[aria-label*="중지"]' } },
   { id: 'sider', name: '사이더', aliases: ['사이더', 'sider', '사이드'], role: '여러 AI 모델을 한곳에서(사이더)', url: 'https://sider.ai/chat', sel: {} },
   { id: 'muse', name: '뮤즈', aliases: ['뮤즈', 'muse'], role: '이미지·인스타 감성', url: '', sel: { answer: 'div.hatch-chat-groupable-bubble' }, stableSec: 15 },
+  { id: 'suno', name: '수노', aliases: ['수노', 'suno'], role: '노래 만들기(수노, 직접 부를 때만)', url: 'https://suno.com/create', sel: { input: 'textarea', send: 'button[aria-label*="Create"], button:has-text("Create"), button:has-text("만들기")' }, guarded: true, stableSec: 20 },
   { id: 'pickle', name: '피클', aliases: ['피클', 'pickle'], role: '개인 기억·일정(직접 부를 때만)', url: '', sel: {}, guarded: true },
 ];
 
-const COLORS = { claude: 0x9B59B6, chatgpt: 0x2ECC71, gemini: 0x3498DB, perplexity: 0x8D6E63, grok: 0x2C2F33, muse: 0xE67E22, pickle: 0xF1C40F };
-const DOTS = { claude: '🟣', chatgpt: '🟢', gemini: '🔵', perplexity: '🟤', grok: '⚫', muse: '🟠', pickle: '🟡' };
+const COLORS = { claude: 0x9B59B6, chatgpt: 0x2ECC71, gemini: 0x3498DB, perplexity: 0x8D6E63, grok: 0x2C2F33, muse: 0xE67E22, pickle: 0xF1C40F, suno: 0xE91E63 };
+const DOTS = { claude: '🟣', chatgpt: '🟢', gemini: '🔵', perplexity: '🟤', grok: '⚫', muse: '🟠', pickle: '🟡', suno: '🎵' };
 export const color = a => COLORS[a.id] ?? 0x95A5A6;
 export const dot = a => DOTS[a.id] ?? '⚪';
 
